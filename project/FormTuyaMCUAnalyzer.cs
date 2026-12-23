@@ -37,18 +37,51 @@ namespace TuyaMCUAnalyzer
         readonly ToolStripMenuItem profiles = new ToolStripMenuItem("Profile: generic");
         readonly ToolStripMenuItem protocol = new ToolStripMenuItem("Protocol: Auto");
 
-        sealed class TrackerOrder : System.Collections.IComparer
+        readonly TrackerOrder trackerOrder = new TrackerOrder();
+
+        sealed class TrackerOrder : IComparer<IDTracker>
         {
             public int Column, Direction = 1;
-            public int Compare(object x, object y)
+
+            static int CompareValues(IDTracker a, IDTracker b)
             {
-                string a = ((ListViewItem)x).SubItems[Column].Text;
-                string b = ((ListViewItem)y).SubItems[Column].Text;
-                int i, j;
-                if (int.TryParse(a, out i) && int.TryParse(b, out j))
-                    return Direction * i.CompareTo(j);
-                return Direction * String.CompareOrdinal(a, b);
+                // Keep numeric and text groups separate even if a string looks numeric.
+                bool aNumeric = a.intValues.Count > 0;
+                bool bNumeric = b.intValues.Count > 0;
+                if (aNumeric != bNumeric) return aNumeric ? -1 : 1;
+                if (!aNumeric) return String.CompareOrdinal(a.Values, b.Values);
+                int result = a.First.CompareTo(b.First);
+                if (result != 0) return result;
+                if (a.IsRange && b.IsRange) return a.Last.CompareTo(b.Last);
+                if (a.IsRange != b.IsRange) return a.IsRange ? 1 : -1;
+                for (int i = 1; i < Math.Min(a.Count, b.Count); i++)
+                {
+                    result = a.intValues[i].CompareTo(b.intValues[i]);
+                    if (result != 0) return result;
+                }
+                return a.Count.CompareTo(b.Count);
             }
+
+            public int Compare(IDTracker a, IDTracker b)
+            {
+                int result;
+                switch (Column)
+                {
+                    case 1: result = String.CompareOrdinal(a.type.ToString(), b.type.ToString()); break;
+                    case 2: result = a.Count.CompareTo(b.Count); break;
+                    case 3: result = CompareValues(a, b); break;
+                    default: result = a.id.CompareTo(b.id); break;
+                }
+                if (result == 0) result = a.id.CompareTo(b.id);
+                return Direction * result;
+            }
+        }
+
+        void UpdateTrackerHeaders()
+        {
+            string[] names = { "ID", "Type", "VCnt", "Values" };
+            names[trackerOrder.Column] += trackerOrder.Direction == 1 ? " ▲" : " ▼";
+            for (int i = 0; i < names.Length; i++) listViewAvailableIDs.Columns[i].Text = names[i];
         }
 
         void ConfigureDecoder()
@@ -79,13 +112,17 @@ namespace TuyaMCUAnalyzer
                     detail.ShowDialog(this);
                 }
             };
-            TrackerOrder order = new TrackerOrder();
             listViewAvailableIDs.Sorting = SortOrder.None;
-            listViewAvailableIDs.ListViewItemSorter = order;
+            int[] widths = { 44, 74, 60, 138 };
+            for (int i = 0; i < widths.Length; i++) listViewAvailableIDs.Columns[i].Width = widths[i];
+            UpdateTrackerHeaders();
             listViewAvailableIDs.ColumnClick += delegate(object sender, ColumnClickEventArgs e) {
-                order.Direction = e.Column == order.Column ? -order.Direction : 1;
-                order.Column = e.Column;
-                listViewAvailableIDs.Sort();
+                trackerOrder.Direction = e.Column == trackerOrder.Column ? -trackerOrder.Direction : 1;
+                trackerOrder.Column = e.Column;
+                UpdateTrackerHeaders();
+                listViewAvailableIDs.BeginUpdate();
+                try { tracker.display(listViewAvailableIDs, vars, trackerOrder); }
+                finally { listViewAvailableIDs.EndUpdate(); }
             };
             menuStrip1.Items.Add(protocol);
             foreach (Family mode in Enum.GetValues(typeof(Family)))
@@ -202,7 +239,7 @@ namespace TuyaMCUAnalyzer
                     listViewDecoded.Items.Clear();
                 }
                 for (int i = start; i < captures.Count; i++) Display(captures[i]);
-                tracker.display(listViewAvailableIDs, vars);
+                tracker.display(listViewAvailableIDs, vars, trackerOrder);
             }
             finally
             {

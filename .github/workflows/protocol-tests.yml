@@ -37,6 +37,14 @@ jobs:
           $config.Save((Resolve-Path project/App.config).Path)
           msbuild project/TuyaMCUAnalyzer.csproj /t:Rebuild /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8 /verbosity:minimal
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exercise tracker headers and live updates against the Windows executable
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /target:exe /out:project/bin/Release/FormsTests.exe /reference:project/bin/Release/TuyaMCUAnalyzer.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll tests/FormsTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./project/bin/Release/FormsTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package and verify every tracked profile and sample
         shell: pwsh
         run: |

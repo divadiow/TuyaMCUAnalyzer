@@ -5,20 +5,39 @@ using System.Windows.Forms;
 
 namespace TuyaMCUAnalyzer
 {
-    //class IDTrackerInteger
-    //{
-
-    //}
-    //class IDTrackerString
-    //{
-
-    //}
     class IDTracker
     {
         public TuyaType type;
         public int id;
         public List<int> intValues = new List<int>();
         public List<string> strValues = new List<string>();
+
+        public int Count { get { return intValues.Count > 0 ? intValues.Count : strValues.Count; } }
+        public bool IsRange { get { return intValues.Count >= 5; } }
+        public int First { get; private set; }
+        public int Last { get; private set; }
+        public string Values { get; private set; }
+
+        // Compute display keys once per refresh, never inside a sort comparison.
+        public void Prepare()
+        {
+            if (IsRange)
+            {
+                First = ArrayUtils.FindMin(intValues);
+                Last = ArrayUtils.FindMax(intValues);
+                Values = "Min=" + First + ", max=" + Last;
+                return;
+            }
+            bool numeric = intValues.Count > 0;
+            if (numeric) First = intValues[0];
+            StringBuilder values = new StringBuilder();
+            for (int i = 0; i < Count && (numeric || values.Length < 15); i++)
+            {
+                if (i != 0) values.Append(", ");
+                values.Append(numeric ? intValues[i].ToString() : strValues[i]);
+            }
+            Values = values.ToString();
+        }
 
         public void addValue(int i)
         {
@@ -64,54 +83,17 @@ namespace TuyaMCUAnalyzer
             tr.addValue(value);
         }
 
-        internal void display(ListView tg, Dictionary<int, IDTracker> vars)
+        internal void display(ListView tg, Dictionary<int, IDTracker> vars, IComparer<IDTracker> order)
         {
+            List<IDTracker> rows = new List<IDTracker>(vars.Values);
+            foreach (IDTracker row in rows) row.Prepare();
+            rows.Sort(order);
             tg.Items.Clear();
-            foreach(var v in vars)
+            foreach (IDTracker tr in rows)
             {
-                IDTracker tr = v.Value;
-                ListViewItem it = new ListViewItem(""+tr.id);
-                string typeStr = tr.type + " (" + (int)tr.type + ")";
-                it.SubItems.Add(""+ typeStr);
-
-                if(tr.intValues.Count > 0)
-                {
-                    it.SubItems.Add("" + tr.intValues.Count);
-                    string vals = "";
-                    if(tr.intValues.Count < 5)
-                    {
-                        for (int j = 0; j < tr.intValues.Count; j++)
-                        {
-                            if (j != 0)
-                                vals += ", ";
-                            vals += tr.intValues[j].ToString();
-                        }
-                    }
-                    else
-                    {
-                        int min = ArrayUtils.FindMin(tr.intValues);
-                        int max = ArrayUtils.FindMax(tr.intValues);
-                        vals += "Min=" + min + ", max=" + max;
-                    }
-                    it.SubItems.Add("" + vals);
-                }
-                else if(tr.strValues.Count > 0)
-                {
-                    it.SubItems.Add("" + tr.strValues.Count);
-                    string vals = "";
-                    for (int j = 0; j < tr.strValues.Count && vals.Length < 15; j++)
-                    {
-                        if (j != 0)
-                            vals += ", ";
-                        vals += tr.strValues[j].ToString();
-                    }
-                    it.SubItems.Add("" + vals);
-                }
-                else
-                {
-                    it.SubItems.Add("0");
-                }
-                tg.Items.Add(it);
+                tg.Items.Add(new ListViewItem(new string[] {
+                    tr.id.ToString(), tr.type + " (" + (int)tr.type + ")", tr.Count.ToString(), tr.Values
+                }));
             }
         }
     }

@@ -1,6 +1,6 @@
 # Tuya protocol profiles
 
-Start with **Profile → Generic**. Import a binary capture, open a text file, paste hex or enable dual UART capture. Text accepts spaced or compact hex, mixed case and //R or //S direction markers. Each decoded datapoint has a separate row. Double-click a row for a selectable copy of the complete frame. Click a tracker column to sort. Filters and profile changes replay the capture without duplicating rows.
+Start with **Profile → Generic**. Import a binary capture, open a text file, paste hex or enable dual UART capture. Text accepts spaced or compact hex, mixed case and //R or //S direction markers. Each decoded datapoint has a separate row. Double-click a row for a selectable copy of the complete frame. Click any tracker header to sort. Click again to reverse the arrow. The order persists through capture and replay. ID and VCnt sort numerically, Type alphabetically. Values sorts numeric lists by displayed numbers and ranges by minimum then maximum. Text follows numbers in ascending order. Ties use ID. Filters and profile changes replay the capture without duplicating rows.
 
 ## Protocol selection
 
