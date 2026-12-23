@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $compiler /nologo /target:exe /out:project/bin/Release/FormsTests.exe /reference:project/bin/Release/TuyaMCUAnalyzer.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll tests/FormsTests.cs
+          & $compiler /nologo /target:exe /out:project\bin\Release\FormsTests.exe /reference:project\bin\Release\TuyaMCUAnalyzer.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll tests\FormsTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./project/bin/Release/FormsTests.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
