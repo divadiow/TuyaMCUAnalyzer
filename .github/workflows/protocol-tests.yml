@@ -17,3 +17,60 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y mono-devel xvfb xauth
       - run: sh tests/mono.sh
+
+  windows:
+    name: Windows Release (Any CPU)
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build for the Windows .NET Framework 4.8 runtime
+        shell: pwsh
+        run: |
+          # Override the legacy target only for this package. Keep Mono builds unchanged.
+          $config = [xml](Get-Content project/App.config -Raw)
+          $config.configuration.startup.supportedRuntime.version = 'v4.0'
+          $config.configuration.startup.supportedRuntime.SetAttribute('sku', '.NETFramework,Version=v4.8')
+          $config.Save((Resolve-Path project/App.config).Path)
+          msbuild project/TuyaMCUAnalyzer.csproj /t:Rebuild /p:Configuration=Release /p:Platform=AnyCPU /p:TargetFrameworkVersion=v4.8 /verbosity:minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and verify every tracked profile and sample
+        shell: pwsh
+        run: |
+          $dest = New-Item -ItemType Directory -Path package
+          Copy-Item project/bin/Release/TuyaMCUAnalyzer.exe, project/bin/Release/TuyaMCUAnalyzer.exe.config, Decoder.md -Destination $dest
+          $files = @(git -c core.quotepath=false ls-files -- 'project/*.xml' 'project/samples/**')
+          if (!($files -contains 'project/DP-Light.xml') -or !($files -like 'project/samples/*')) {
+            throw 'Missing XML profile or sample captures'
+          }
+          foreach ($file in $files) {
+            $target = Join-Path $dest $file.Substring('project/'.Length)
+            New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
+            Copy-Item -LiteralPath $file -Destination $target
+            if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+              throw "Package mismatch for $file"
+            }
+          }
+          $files | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          Write-Host "Verified $($files.Count) profile and capture files"
+          $app = Start-Process -FilePath "$dest/TuyaMCUAnalyzer.exe" -WorkingDirectory $dest -PassThru
+          try {
+            if (!$app.WaitForInputIdle(15000)) { throw 'Timed out waiting for WinForms' }
+            Start-Sleep -Seconds 2
+            $app.Refresh()
+            if ($app.HasExited -or !$app.MainWindowHandle -or !$app.Responding) {
+              throw 'Packaged application did not open a responsive window'
+            }
+            Write-Host "Opened $($app.MainWindowTitle)"
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TuyaMCUAnalyzer-Windows-AnyCPU
+          path: package/
+          if-no-files-found: error
+          include-hidden-files: true
