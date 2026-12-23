@@ -52,6 +52,26 @@ class FormsTests
             Check(rows.Items.Count == 1 && rows.Items[0].SubItems[9].Text.Contains("ABC"), "UART callback");
             ((CheckBox)Get("checkBoxStrTypeAsBytes")).Checked = true;
             Check(rows.Items.Count == 1 && rows.Items[0].SubItems[9].Text.Contains("414243"), "string replay");
+            Call("buttonClear_Click", null, EventArgs.Empty);
+            string path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllBytes(path, FrameReader.ParseHex("55AA00000000FF55AA030700101803000C3030663030306234303365382C"));
+                form.LoadFileBinary(path);
+                Check(rows.Items.Count == 2 && rows.Items[1].SubItems[9].Text.Contains("Col:"), "binary and HSV preview");
+            }
+            finally { File.Delete(path); }
+            Call("buttonClear_Click", null, EventArgs.Empty);
+            for (int i = 0; i < 5; i++)
+            {
+                byte[] data = FrameReader.ParseHex("55AA03070008160200040000000A37");
+                data[13] += (byte)i;
+                data[14] += (byte)i;
+                form.addPacketRX(data);
+            }
+            Check(ids.Items.Count == 1 && ids.Items[0].SubItems[3].Text == "Min=10, max=14", "numeric tracker");
+            form.addPacketRX(FrameReader.ParseHex("55AA03070005010100010100"));
+            Check(rows.Items[5].SubItems[9].Text.Contains("Bad checksum") && ids.Items.Count == 1, "bad checksum isolation");
             form.Close();
         }
     }
