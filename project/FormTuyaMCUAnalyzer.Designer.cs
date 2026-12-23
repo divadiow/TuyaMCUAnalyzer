@@ -293,7 +293,6 @@
             this.richTextBoxSrc.Size = new System.Drawing.Size(1010, 274);
             this.richTextBoxSrc.TabIndex = 10;
             this.richTextBoxSrc.Text = "";
-            this.richTextBoxSrc.TextChanged += new System.EventHandler(this.richTextBoxSrcChanged);
             // 
             // listViewDecoded
             // 
@@ -795,4 +794,5 @@
         private System.Windows.Forms.TextBox textBox_decode;
     }
 }
+
 

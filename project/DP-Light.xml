@@ -1,0 +1,196 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Profile name="RGB controller" version="1">
+  <!-- Adapted from theosoft / cam100in1, TuyaMCUAnalyzer PR 5. Device-specific example. -->
+  <Enum name="OutputMode">
+    <Value name="Single Color" value="0" />
+    <Value name="Dual WhiteRGB" value="1" />
+    <Value name="RGB" value="2" />
+    <Value name="RGBW" value="3" />
+    <Value name="RGB-CCT" value="4" />
+  </Enum>
+  <Enum name="OperationMode">
+    <Value name="white" value="0" />
+    <Value name="color" value="1" />
+    <Value name="scene" value="2" />
+    <Value name="music" value="3" />
+  </Enum>
+  <Enum name="LightingMode2">
+    <Value name="Jumping" value="0" />
+    <Value name="Gradient" value="1" />
+  </Enum>
+  <Enum name="LightingMode3">
+    <Value name="Static" value="0" />
+    <Value name="Jumping" value="1" />
+    <Value name="Gradient" value="2" />
+  </Enum>
+  <Enum name="PowerOffMemoryMode">
+    <Value name="initial mode" value="0" />
+    <Value name="last state" value="1" />
+    <Value name="custom mode" value="2" />
+  </Enum>
+  <Enum name="DNDMode">
+    <Value name="turn off light" value="0" />
+    <Value name="turn on light" value="1" />
+  </Enum>
+  <Enum name="PowerMode">
+    <Value name="light is off" value="0" />
+    <Value name="light is on" value="1" />
+  </Enum>
+  <Enum name="TimeNode">
+    <Value name="Time node is off" value="0" />
+    <Value name="Time node is on" value="1" />
+  </Enum>
+  <Enum name="PWMMode">
+    <Value name="High frequency" value="0" />
+    <Value name="Low frequency" value="1" />
+  </Enum>
+  <DP id="20" type="1" name="on/off">
+    <Field name="switch" bytes="1" enum="PowerMode" />
+  </DP>
+  <DP id="21" type="4" name="mode">
+    <Field name="mode" bytes="1" enum="OperationMode" />
+  </DP>
+  <DP id="22" type="2" name="brightness">
+    <Field name="brightness" bytes="4" scale="0.1" unit="%" />
+  </DP>
+  <DP id="23" type="2" name="color temperature">
+    <Field name="color temperature" bytes="4" scale="0.1" unit="%" />
+  </DP>
+  <DP id="24" type="3" name="HSV color">
+    <Field name="Hue" bytes="4" asciiHex="true" unit="°" />
+    <Field name="Saturation" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="Value" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+  </DP>
+  <DP id="25" type="3" name="scene">
+    <Field name="SceneID" bytes="2" asciiHex="true" />
+    <Repeat>
+      <Field name="TransitionInterval" bytes="2" asciiHex="true" />
+      <Field name="LightingModeDuration" bytes="2" asciiHex="true" />
+      <Field name="LightingMode" bytes="2" asciiHex="true" enum="LightingMode3" />
+      <Field name="Hue" bytes="4" asciiHex="true" unit="°" />
+      <Field name="Saturation" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+      <Field name="Value" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+      <Field name="Brightness" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+      <Field name="ColorTemperature" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    </Repeat>
+  </DP>
+  <DP id="26" type="2" name="timer">
+    <Field name="timer-sec" bytes="4" />
+  </DP>
+  <DP id="27" type="3" name="music sync">
+    <Field name="lighting mode" bytes="1" asciiHex="true" enum="LightingMode2" />
+    <Field name="Hue" bytes="4" asciiHex="true" unit="°" />
+    <Field name="Saturation" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="Value" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="Brightness" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="ColorTemperature" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+  </DP>
+  <DP id="28" type="3" name="real-time adjustment">
+    <Field name="lighting mode" bytes="1" asciiHex="true" enum="LightingMode2" />
+    <Field name="Hue" bytes="4" asciiHex="true" unit="°" />
+    <Field name="Saturation" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="Value" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="Brightness" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+    <Field name="ColorTemperature" bytes="4" asciiHex="true" scale="0.1" unit="%" />
+  </DP>
+  <DP id="30" type="0" name="biorhythm">
+    <Field name="Version number" bytes="1" />
+    <Field name="Task on/off" bytes="1" />
+    <Field name="Mode" bytes="1" />
+    <Field name="Specified date" bytes="1" unit=" (day mask)" />
+    <Field name="Number of nodes" bytes="1" />
+    <Repeat>
+      <Field name="Time node switch" bytes="1" enum="TimeNode" />
+      <Field name="Hour(s)" bytes="1" />
+      <Field name="Minute(s)" bytes="1" />
+      <Field name="Hue" bytes="2" unit="°" />
+      <Field name="Saturation" bytes="1" />
+      <Field name="Value" bytes="1" />
+      <Field name="Brightness" bytes="1" />
+      <Field name="ColorTemperature" bytes="1" />
+    </Repeat>
+  </DP>
+  <DP id="31" type="0" name="light to sleep">
+    <Field name="Version number" bytes="1" />
+    <Field name="Number of nodes" bytes="1" />
+    <Repeat>
+      <Field name="Task on/off" bytes="1" />
+      <Field name="Specified date" bytes="1" unit=" (day mask)" />
+      <Field name="Gradient steps" bytes="1" scale="5" unit=" min" />
+      <Field name="Start hour" bytes="1" />
+      <Field name="Start minute" bytes="1" />
+      <Field name="Hue" bytes="2" unit="°" />
+      <Field name="Saturation" bytes="1" />
+      <Field name="Value" bytes="1" />
+      <Field name="Brightness" bytes="1" />
+      <Field name="ColorTemperature" bytes="1" />
+    </Repeat>
+  </DP>
+  <DP id="32" type="0" name="light to wake">
+    <Field name="Version number" bytes="1" />
+    <Field name="Number of nodes" bytes="1" />
+    <Repeat>
+      <Field name="Task on/off" bytes="1" />
+      <Field name="Specified date" bytes="1" unit=" (day mask)" />
+      <Field name="Gradient steps" bytes="1" scale="5" unit=" min" />
+      <Field name="Start hour" bytes="1" />
+      <Field name="Start minute" bytes="1" />
+      <Field name="Hue" bytes="2" unit="°" />
+      <Field name="Saturation" bytes="1" />
+      <Field name="Value" bytes="1" />
+      <Field name="Brightness" bytes="1" />
+      <Field name="ColorTemperature" bytes="1" />
+      <Field name="Time duration" bytes="1" scale="5" unit=" min" />
+    </Repeat>
+  </DP>
+  <DP id="33" type="0" name="power-off memory">
+    <Field name="Version number" bytes="1" />
+    <Field name="Mode" bytes="1" enum="PowerOffMemoryMode" />
+    <Field name="Hue" bytes="2" unit="°" />
+    <Field name="Saturation" bytes="2" scale="0.1" unit="%" />
+    <Field name="Value" bytes="2" scale="0.1" unit="%" />
+    <Field name="Brightness" bytes="2" scale="0.1" unit="%" />
+    <Field name="Color Temperature" bytes="2" scale="0.1" unit="%" />
+  </DP>
+  <DP id="34" type="1" name="do not disturb">
+    <Field name="do not disturb" bytes="1" enum="DNDMode" />
+  </DP>
+  <DP id="104" type="4" name="Output Mode">
+    <Field name="Mode" bytes="1" enum="OutputMode" />
+  </DP>
+  <DP id="105" type="4" name="PWM-Mode">
+    <Field name="PWM-mode" bytes="1" enum="PWMMode" />
+  </DP>
+  <DP id="209" type="0" name="cycle timing">
+    <Field name="Version number" bytes="1" />
+    <Field name="Node Len" bytes="1" />
+    <Repeat>
+      <Field name="Task on/off" bytes="1" />
+      <Field name="Specified date" bytes="1" unit=" (day mask)" />
+      <Field name="Start time" bytes="2" unit=" min" />
+      <Field name="Stop time" bytes="2" unit=" min" />
+      <Field name="ON state duration" bytes="2" unit=" min" />
+      <Field name="OFF state duration" bytes="2" unit=" min" />
+      <Field name="Hue" bytes="2" unit="°" />
+      <Field name="Saturation" bytes="1" />
+      <Field name="Value" bytes="1" />
+      <Field name="Brightness" bytes="1" />
+      <Field name="Color Temperature" bytes="1" />
+    </Repeat>
+  </DP>
+  <DP id="210" type="0" name="vacation timing">
+    <Field name="Version number" bytes="1" />
+    <Field name="Node Len" bytes="1" />
+    <Repeat>
+      <Field name="Task on/off" bytes="1" />
+      <Field name="Specified date" bytes="1" unit=" (day mask)" />
+      <Field name="Start time" bytes="2" unit=" min" />
+      <Field name="Stop time" bytes="2" unit=" min" />
+      <Field name="Hue" bytes="2" unit="°" />
+      <Field name="Saturation" bytes="1" />
+      <Field name="Value" bytes="1" />
+      <Field name="Brightness" bytes="1" />
+      <Field name="Color Temperature" bytes="1" />
+    </Repeat>
+  </DP>
+</Profile>

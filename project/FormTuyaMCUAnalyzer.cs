@@ -10,7 +10,7 @@ using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement;
+
 
 namespace TuyaMCUAnalyzer
 {
@@ -23,503 +23,253 @@ namespace TuyaMCUAnalyzer
         public FormTuyaMCUAnalyzer()
         {
             InitializeComponent();
+            ConfigureDecoder();
         }
-        private bool bUseVarsForVer0Cmd6InsteadOfDate = true;
-        private ListViewItem PrintLineHex = new ListViewItem(new string[] { "", "", "", "", "", "", "", "", "", "", "" });
-
-        private string getSpecialMarker(ref List<byte> p)
+        sealed class CapturedFrame
         {
-            if (p.Count < specialMarkerCount)
-                return "";
-            for(int i = 0; i < specialMarkerCount; i++)
-            {
-                if (p[0] != p[i])
-                    return "";
-            }
-            string r = "";
-            if (p[0] == special_marker_recv)
-                r = "IN";
-            else if (p[0] == special_marker_sent)
-                r = "OUT";
-            if (r.Length >0)
-            {
-                p.RemoveRange(0, specialMarkerCount);
-                return r;
-            }
-            return "";
+            public byte[] Frame;
+            public string Direction;
         }
-        private List<byte> getNextPacket(ref List<byte> p)
+
+        readonly List<CapturedFrame> captures = new List<CapturedFrame>();
+        Profile profile;
+        Family family;
+        readonly ToolStripMenuItem profiles = new ToolStripMenuItem("Profile: generic");
+        readonly ToolStripMenuItem protocol = new ToolStripMenuItem("Protocol: Auto");
+
+        sealed class TrackerOrder : System.Collections.IComparer
         {
-            for(int i = 0; i < p.Count-6; i++)
+            public int Column, Direction = 1;
+            public int Compare(object x, object y)
             {
-                if(p[i] == 0x55 && p[i+1] == 0xAA)
-                {
-                    byte ver = p[i + 2];
-                    byte cmd = p[i + 3];
-                    byte lenA = p[i + 4];
-                    byte lenB = p[i + 5];
-                    byte dataOrSum = p[i + 6];
-                    int end = lenB + 7;
-                    if(i + end > p.Count)
-                    {
-                        // futher part of packet is missing
-                        break;
-                    }
-                    int maxToGet = p.Count - i;
-                    if (end > maxToGet)
-                        end = maxToGet;
-                    List<byte> ret = p.GetRange(i, end);
-                    p.RemoveRange(0, end+i);
-                    return ret;
-                }
-
+                string a = ((ListViewItem)x).SubItems[Column].Text;
+                string b = ((ListViewItem)y).SubItems[Column].Text;
+                int i, j;
+                if (int.TryParse(a, out i) && int.TryParse(b, out j))
+                    return Direction * i.CompareTo(j);
+                return Direction * String.CompareOrdinal(a, b);
             }
-            p.Clear();
-            return null;
         }
-        void parseDPData(List<byte> p, Dictionary<int, IDTracker> vars, int ofs = 6)
+
+        void ConfigureDecoder()
         {
-            bool bHadColor = false;
-            Color col = Color.Black;
-            string contentString = "";
-            while (ofs + 4 < p.Count)
-            {
-                int sectorLen = p[ofs + 2] << 8 | p[ofs + 3];
-                int dpId = p[ofs];
-                TuyaType dataType = (TuyaType)p[ofs + 1];
-
-                if (contentString.Length > 0)
-                    contentString += ",";
-                contentString += "dpId=" + dpId;
-                contentString += " ";
-                contentString += dataType.ToString();
-                contentString += " ";
-                if (sectorLen == 1)
-                {
-                    int iVal = (int)p[ofs + 4];
-                    contentString += "V=" + iVal;
-                    tracker.addValueInt(dpId, dataType, iVal, vars);
-                }
-                else if (sectorLen == 4)
-                {
-                    int iVal = p[ofs + 4] << 24 | p[ofs + 5] << 16 | p[ofs + 6] << 8 | p[ofs + 7];
-                    contentString += "V=" + iVal;
-                    tracker.addValueInt(dpId, dataType, iVal, vars);
-                }
-                else
-                {
-                    string varStr = "";
-                    string strDataForColor = "";
-                    for (int si = 0; si < sectorLen; si++)
-                    {
-                        byte b = p[ofs + si + 4];
-                        strDataForColor += Convert.ToChar(b);
-                        if (dataType == TuyaType.Str && checkBoxStrTypeAsBytes.Checked == false)
-                        {
-                            // ascii string
-                            varStr += Convert.ToChar(p[ofs + si + 4]);
-                        }
-                        else
-                        {
-                            if (si != 0)
-                                varStr += " ";
-                            varStr += p[ofs + si + 4].ToString("X2");
-                        }
-                    }
-                    tracker.addValueStr(dpId, dataType, varStr.Replace(" ", ""), vars);
-                    contentString += "V=" + varStr;
-                    if (checkBoxDecodeColors.Checked && parseTuyaColor(strDataForColor, out col))
-                    {
-                        bHadColor = true;
-                    }
-                }
-                ofs += (4 + sectorLen);
-            }
-            if (bHadColor)
-            {
-                bHadColor = false;
-                PrintLineHex.SubItems[9].Text = contentString + " Col: ■";
-                PrintLineHex.SubItems[9].ForeColor = col;
-            }
-            else 
-            {
-                PrintLineHex.SubItems[9].Text = contentString;
-                PrintLineHex.SubItems[9].ForeColor = Color.Black;
-            }
-        }
-        void displayPacket(List<byte> p, Dictionary<int, IDTracker> vars)
-        {
-            byte ver = p[2];
-            byte cmd = p[3];
-            byte lenA = p[4];
-            byte lenB = p[5];
-            PrintLineHex.UseItemStyleForSubItems = false;
-            PrintLineHex.SubItems[1].Text = p[0].ToString("X2") + " " + p[1].ToString("X2");
-            PrintLineHex.SubItems[1].ForeColor = Color.Black;
-            PrintLineHex.SubItems[2].Text = p[2].ToString("X2");
-            PrintLineHex.SubItems[2].ForeColor = Color.Magenta;
-            PrintLineHex.SubItems[3].Text = p[3].ToString("X2");
-            PrintLineHex.SubItems[3].ForeColor = Color.Red;
-            PrintLineHex.SubItems[4].Text = p[4].ToString("X2") + " " + p[5].ToString("X2");
-            PrintLineHex.SubItems[4].ForeColor = Color.Green;
-            string cmdName = "Unk";
-            // https://images.tuyacn.com/smart/aircondition/Guide-to-Interworking-with-the-Tuya-MCU.pdf
-            switch (cmd)
-            {
-                case 0:
-                    cmdName = "Heartbeat";
-                    break;
-                case 1:
-                    cmdName = "Product";
-                    break;
-                case 2:
-                    cmdName = "McuConf";
-                    break;
-                case 3:
-                    cmdName = "WifiState";
-                    break;
-                case 6:
-                    cmdName = "SetDP";
-                    break;
-                case 7:
-                    cmdName = "State";
-                    break;
-                case 8:
-                    cmdName = "QueryInitStatus";
-                    break;
-                case 0x10:
-                    cmdName = "ObtainDPcache";
-                    break;
-                case 0x1C:
-                    cmdName = "Date";
-                    break;
-                case 0x0B:
-                    cmdName = "QuerySignalStrength";
-                    break;
-            }
-            string s = "";
-            switch (cmd)
-            {
-                case 0x22:
-                case 7:
-                    int ofs = 6;
-                    while (ofs + 4 < p.Count)
-                    {
-                        int sectorLen = p[ofs + 2] << 8 | p[ofs + 3];
-                        int dpId = p[ofs];
-                        PrintLineHex.SubItems[5].Text = p[ofs].ToString("X2");
-                        PrintLineHex.SubItems[5].ForeColor = Color.Black;
-                        PrintLineHex.SubItems[6].Text = p[ofs + 1].ToString("X2");
-                        PrintLineHex.SubItems[6].ForeColor = Color.Green;
-                        PrintLineHex.SubItems[7].Text = p[ofs + 2].ToString("X2") + " " + p[ofs + 3].ToString("X2");
-                        PrintLineHex.SubItems[7].ForeColor = Color.Black;
-                        int dataType = p[ofs + 1];
-                        
-                        if (sectorLen == 1)
-                        {
-                            int iVal = (int)p[ofs + 4];
-                            PrintLineHex.SubItems[8].Text = iVal.ToString("X2");
-                            PrintLineHex.SubItems[8].ForeColor = Color.Orange;
-                        }
-                        else if (sectorLen == 4)
-                        {
-                            int iVal = p[ofs + 4] << 24 | p[ofs + 5] << 16 | p[ofs + 6] << 8 | p[ofs + 7];
-                            PrintLineHex.SubItems[8].Text = iVal.ToString("X8");
-                            PrintLineHex.SubItems[8].ForeColor = Color.Orange;
-                        }
-                        else
-                        {
-                            string varStr = "";
-                            for (int si = 0; si < sectorLen; si++)
-                            {
-                                if (si != 0)
-                                    varStr += "";
-                                varStr += p[ofs + si + 4].ToString("X2");
-                            }
-                            PrintLineHex.SubItems[8].Text = varStr;
-                            PrintLineHex.SubItems[8].ForeColor = Color.Orange;
-                        }
-                        ofs += (4 + sectorLen);
-                    }
-                    break;
-                default:
-                    for (int i = 6; i < p.Count - 1; i++)
-                    {
-                        s += p[i].ToString("X2");
-                        s += "";
-                    }
-                    PrintLineHex.SubItems[8].Text = s;
-                    PrintLineHex.SubItems[8].ForeColor = Color.Gray;
-                    break;
-            }
-            PrintLineHex.SubItems[10].Text = p[p.Count - 1].ToString("X2");
-            PrintLineHex.SubItems[10].ForeColor = Color.Black;
-
-            listViewDecoded.Items.AddRange(new ListViewItem[] { PrintLineHex});
-            PrintLineHex.SubItems[9].Text = cmdName;
-            PrintLineHex.SubItems[9].ForeColor = Color.Red;
-            s = "";
-            if (cmd == 7 || cmd == 0x22)
-            {
-                parseDPData(p, vars);
-            }
-            else if (cmd == 1)
-            {
-                string str = ASCIIEncoding.ASCII.GetString(p.ToArray(), 6, p.Count - 7);
-                PrintLineHex.SubItems[9].Text = str;
-                PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-            }
-            else if((cmd == 0x1C && ver == 0))
-            {
-                int baseOfs = 6;
-                int bDateValid = p[baseOfs + 0]; // bDateValid
-                if (bDateValid == 1)
-                {
-                    int year = p[baseOfs + 1]; //  year
-                    int month = p[baseOfs + 2]; //  month
-                    int day = p[baseOfs + 3]; //  day
-                    int hour = p[baseOfs + 4]; //  hour
-                    int minute = p[baseOfs + 5]; //  minute
-                    // NOTE: some packets don't have second here?
-                    int second = p[baseOfs + 6]; //  second
-
-                    PrintLineHex.SubItems[9].Text = "bOk=" + bDateValid + " " + year + "/" + month + "/" + day + " " + hour + ":" + minute + ":" + second;
-                    PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                }
-                else
-                {
-                    PrintLineHex.SubItems[9].Text = "INVALID date";
-                    PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                }
-            }
-            else if ((cmd == 5 && ver == 0) || (cmd == 0x10 && ver == 0) 
-                || (bUseVarsForVer0Cmd6InsteadOfDate && cmd == 6 && ver == 0)
-                || (true && cmd == 8 && ver == 0))
-            {
-                int ofs = 6;
-                // cmd == 0x10 && ver == 0 has some garbage at the start of the packet?
-                //  https://www.elektroda.com/rtvforum/viewtopic.php?p=20293419#20293419
-                // 55AA0010001201021202000400000003110200040000000258
-                if (cmd == 0x10 && ver == 0)
-                {
-                    ofs += 2;
-                }
-                if (cmd == 0x08 && ver == 0)
-                {
-                    int bDateValid = p[ofs + 0]; // bDateValid
-                    if (bDateValid == 1)
-                    {
-                        int year = p[ofs + 1]; //  year
-                        int month = p[ofs + 2]; //  month
-                        int day = p[ofs + 3]; //  day
-                        int hour = p[ofs + 4]; //  hour
-                        int minute = p[ofs + 5]; //  minute
-                                                     // NOTE: some packets don't have second here?
-                        int second = p[ofs + 6]; //  second
-
-                        PrintLineHex.SubItems[9].Text = "bOk=" + bDateValid + " " + year + "/" + month + "/" + day + " " + hour + ":" + minute + ":" + second;
-                        PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                    }
-                    else
-                    {
-                        PrintLineHex.SubItems[9].Text = "INVALID date";
-                        PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                    }
-                    ofs += 7;
-                }
-                try
-                {
-                    parseDPData(p, vars, ofs);
-                }
-                catch(Exception)
-                {
-                    int baseOfs = 6;
-                    int bDateValid = p[baseOfs + 0]; // bDateValid
-                    if (bDateValid == 1)
-                    {
-                        int year = p[baseOfs + 1]; //  year
-                        int month = p[baseOfs + 2]; //  month
-                        int day = p[baseOfs + 3]; //  day
-                        int hour = p[baseOfs + 4]; //  hour
-                        int minute = p[baseOfs + 5]; //  minute
-                                                     // NOTE: some packets don't have second here?
-                        int second = p[baseOfs + 6]; //  second
-
-                        PrintLineHex.SubItems[9].Text = "bOk=" + bDateValid + " " + year + "/" + month + "/" + day + " " + hour + ":" + minute + ":" + second;
-                        PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                    }
-                    else
-                    {
-                        PrintLineHex.SubItems[9].Text = "INVALID date";
-                        PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                    }
-                    parseDPData(p, vars, ofs+7);
-                }
-            }
-            else if(cmd == 6 && ver == 0)
-            {
-                int baseOfs = 6;
-                int bDateValid = p[baseOfs+0]; // bDateValid
-                if (bDateValid == 1)
-                {
-                    int year = p[baseOfs + 1]; //  year
-                    int month = p[baseOfs + 2]; //  month
-                    int day = p[baseOfs + 3]; //  day
-                    int hour = p[baseOfs + 4]; //  hour
-                    int minute = p[baseOfs + 5]; //  minute
-                    // NOTE: some packets don't have second here?
-                    int second = p[baseOfs + 6]; //  second
-
-                    PrintLineHex.SubItems[9].Text = "bOk=" + bDateValid + " " + year + "/" + month + "/" + day + " " + hour + ":" + minute + ":" + second;
-                    PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                }
-                else
-                {
-                    PrintLineHex.SubItems[9].Text = "INVALID date";
-                    PrintLineHex.SubItems[9].ForeColor = Color.Gray;
-                }
-
-            }
-            else
-            {
-                for (int i = 6; i < p.Count - 1; i++)
-                {
-                    s += p[i].ToString("X2");
-                    s += "";
-                }
-                PrintLineHex.SubItems[8].Text = s;
-                PrintLineHex.SubItems[8].ForeColor = Color.Gray;
-            }
-            switch (cmd)
-            {
-                case 0:
-
-                    break;
-            }
-        }
-        byte special_marker_sent = 0x73;
-        byte special_marker_recv = 0x72;
-        int specialMarkerCount = 10;
-        void refresh() {
-            int cursorPosition = richTextBoxSrc.SelectionStart;
-            int currentLineIndex = richTextBoxSrc.GetLineFromCharIndex(cursorPosition);
             tracker = new IDsTracker();
-            string[] lines = richTextBoxSrc.Lines;
-            string text = "";
-
-            if (lines.Length > 2)
+            CHDecoded.Width = 270;
+            CHData.Width = 155;
+            listViewDecoded.Columns.Add("Command", 175);
+            listViewDecoded.Columns.Add("Profile", 260);
+            listViewDecoded.FullRowSelect = true;
+            listViewDecoded.DoubleClick += delegate {
+                if (listViewDecoded.SelectedItems.Count == 0) return;
+                ListViewItem row = listViewDecoded.SelectedItems[0];
+                using (Form detail = new Form())
+                {
+                    detail.Text = "Frame details";
+                    detail.Size = new Size(720, 460);
+                    TextBox box = new TextBox();
+                    box.Multiline = box.ReadOnly = true;
+                    box.ScrollBars = ScrollBars.Vertical;
+                    box.Dock = DockStyle.Fill;
+                    StringBuilder text = new StringBuilder();
+                    for (int i = 0; i < row.SubItems.Count; i++)
+                        text.AppendLine(listViewDecoded.Columns[i].Text + "  " + row.SubItems[i].Text);
+                    text.AppendLine("Frame  " + row.Tag);
+                    box.Text = text.ToString();
+                    detail.Controls.Add(box);
+                    detail.ShowDialog(this);
+                }
+            };
+            TrackerOrder order = new TrackerOrder();
+            listViewAvailableIDs.Sorting = SortOrder.None;
+            listViewAvailableIDs.ListViewItemSorter = order;
+            listViewAvailableIDs.ColumnClick += delegate(object sender, ColumnClickEventArgs e) {
+                order.Direction = e.Column == order.Column ? -order.Direction : 1;
+                order.Column = e.Column;
+                listViewAvailableIDs.Sort();
+            };
+            menuStrip1.Items.Add(protocol);
+            foreach (Family mode in Enum.GetValues(typeof(Family)))
             {
-                text = lines[currentLineIndex - 2] + '\n' + lines[currentLineIndex - 1];
+                Family choice = mode;
+                protocol.DropDownItems.Add(choice.ToString(), null, delegate {
+                    family = choice;
+                    protocol.Text = "Protocol: " + family;
+                    refresh();
+                });
             }
+            menuStrip1.Items.Add(profiles);
+            profiles.DropDownItems.Add("Generic", null, delegate { SelectProfile(null); });
+            profiles.DropDownItems.Add("RGB controller", null, delegate {
+                SelectProfile(Path.Combine(Application.StartupPath, "DP-Light.xml"));
+            });
+            profiles.DropDownItems.Add("Open XML profile...", null, delegate {
+                using (OpenFileDialog dialog = new OpenFileDialog())
+                {
+                    dialog.Filter = "Decoder profiles (*.xml)|*.xml";
+                    if (dialog.ShowDialog(this) == DialogResult.OK) SelectProfile(dialog.FileName);
+                }
+            });
+            FormClosed += delegate {
+                if (portRX != null) portRX.closePort();
+                if (portTX != null) portTX.closePort();
+            };
+        }
 
-            List<byte> r = new List<byte>();
-            string ch;
-            byte value;
-            for (int i = 0; i < text.Length; )
+        void SelectProfile(string path)
+        {
+            try { profile = path == null ? null : new Profile(path); }
+            catch (Exception ex)
             {
-                if(text[i] == '/' && i < text.Length-1 && text[i+1] == '/')
-                {
-                    if(i < text.Length-2)
-                    {
-                        if(text[i+2] == 'S')
-                        {
-                            for(int j = 0; j < specialMarkerCount; j++)
-                            {
-                                r.Add(special_marker_sent);
-                            }
-                        }
-                        if(text[i+2] == 'R')
-                        {
-                            for (int j = 0; j < specialMarkerCount; j++)
-                            {
-                                r.Add(special_marker_recv);
-                            }
-                        }
-                    }
-                    while (i < text.Length)
-                    {
-                        if (text[i] == '\n')
-                        {
-                            break;
-                        }
-                        i++;
-                    }
-                    continue;
-                }
-                if(text[i] == ' ' || text[i] == '\n' || text[i] == '\r' || text[i] == '\t')
-                {
-                    i++;
-                    continue;
-                }
-                try
-                {
-                    ch = text.Substring(i, 2);
-                    value = Convert.ToByte(ch, 16);
-                    r.Add(value);
-                    i += 2;
-                }
-                catch(Exception)
-                {
-                    i++;
-                }
+                MessageBox.Show(this, ex.Message, "Could not load profile");
+                return;
             }
-            List<byte> packet = null;
-            while(true)
+            profiles.Text = "Profile: " + (profile == null ? "generic" : profile.Name);
+            refresh();
+        }
+
+        void Display(CapturedFrame capture)
+        {
+            byte[] b = capture.Frame;
+            int cmd = b[3];
+            Packet packet = new Packet(b, family);
+            if ((checkBoxHIdeHeartbeat.Checked && cmd == 0) ||
+                (checkBoxHideWiFiState.Checked && (packet.Legacy ? cmd == 2 : cmd == 3)) ||
+                (checkBoxHideDate.Checked && (cmd == 0x1c || (packet.Legacy && cmd == 6)))) return;
+
+            string command = packet.Info;
+            if (profile != null && packet.Valid) command += " " + profile.Command(b);
+            string raw = FrameReader.Hex(b, 0, b.Length);
+            for (int i = 0; i < Math.Max(1, packet.Points.Count); i++)
             {
-                string comment = getSpecialMarker(ref r);
-                packet = getNextPacket(ref r);
-                if(packet == null)
+                string[] fields = new string[] {
+                    capture.Direction, "55 AA", b[2].ToString("X2"), cmd.ToString("X2"),
+                    (b.Length-7).ToString("X4"), "", "", "", "", "",
+                    b[b.Length-1].ToString("X2"), command, ""
+                };
+                Color color = Color.Empty;
+                if (packet.Points.Count == 0)
                 {
-                    break;
+                    fields[8] = FrameReader.Hex(b, 6, b.Length-7);
+                    fields[9] = packet.Info;
                 }
-                if (checkBoxHIdeHeartbeat.Checked)
+                else
                 {
-                    if (packet[3] == 0)
+                    Point p = packet.Points[i];
+                    fields[5] = p.Id.ToString("X2");
+                    fields[6] = p.Type.ToString("X2");
+                    fields[7] = p.Data.Length.ToString("X4");
+                    fields[8] = p.Hex;
+                    TuyaType type = (TuyaType)p.Type;
+                    string value = p.Value(checkBoxStrTypeAsBytes.Checked);
+                    fields[9] = "dpId=" + p.Id + " " + type + " V=" + value;
+                    if (!p.Standard) fields[9] += " (nonstandard)";
+                    if (packet.Valid && packet.Warning.Length == 0)
                     {
-                        continue;
+                        if (p.Numeric) tracker.addValueInt(p.Id, type, p.Number, vars);
+                        else tracker.addValueStr(p.Id, type, value, vars);
+                        if (profile != null) fields[12] = profile.Describe(p);
+                        Color preview;
+                        if (checkBoxDecodeColors.Checked && p.Data.Length == 12 && parseTuyaColor(p.Text, out preview))
+                        {
+                            color = preview;
+                            fields[9] += " Col: ■";
+                        }
                     }
                 }
-                if (checkBoxHideWiFiState.Checked)
+                if (packet.Warning.Length != 0) fields[9] = packet.Warning + " " + fields[9];
+                ListViewItem row = new ListViewItem(fields);
+                row.Tag = raw;
+                row.UseItemStyleForSubItems = false;
+                row.SubItems[0].ForeColor = capture.Direction == "OUT" ? Color.Red : Color.Blue;
+                row.SubItems[2].ForeColor = Color.Magenta;
+                row.SubItems[3].ForeColor = Color.Red;
+                row.SubItems[4].ForeColor = Color.Green;
+                if (!color.IsEmpty) row.SubItems[9].ForeColor = color;
+                if (packet.Warning.Length != 0) row.SubItems[9].ForeColor = Color.Firebrick;
+                listViewDecoded.Items.Add(row);
+            }
+        }
+
+        void Render(int start)
+        {
+            listViewDecoded.BeginUpdate();
+            listViewAvailableIDs.BeginUpdate();
+            try
+            {
+                if (start == 0)
                 {
-                    if (packet[3] == 3)
-                    {
-                        continue;
-                    }
+                    vars.Clear();
+                    listViewDecoded.Items.Clear();
                 }
-                if (checkBoxHideDate.Checked)
-                {
-                    if (packet[3] == 0x1C)
-                    {
-                        continue;
-                    }
-                }
-                if (comment.Length > 0)
-                {
-                    listViewDecoded.BeginUpdate();
-                    PrintLineHex = new ListViewItem(new string[] { "", "", "", "", "", "", "", "", "", "", "" });
-                    PrintLineHex.SubItems[0].Text = comment;
-                    if (comment == "IN")
-                    {
-                        PrintLineHex.SubItems[0].BackColor = Color.Blue;
-                        PrintLineHex.SubItems[0].ForeColor = Color.White;
-                    }
-                    if (comment == "OUT")
-                    {
-                        PrintLineHex.SubItems[0].BackColor = Color.Red;
-                        PrintLineHex.SubItems[0].ForeColor = Color.White;
-                    }
-                }
-                displayPacket(packet, vars);
-                // Scroll to the newly added item (last item in the list)
-                listViewDecoded.EnsureVisible(listViewDecoded.Items.Count - 1);
+                for (int i = start; i < captures.Count; i++) Display(captures[i]);
+                tracker.display(listViewAvailableIDs, vars);
+            }
+            finally
+            {
+                listViewAvailableIDs.EndUpdate();
                 listViewDecoded.EndUpdate();
             }
-            tracker.display(listViewAvailableIDs, vars);
+            if (listViewDecoded.Items.Count > 0) listViewDecoded.EnsureVisible(listViewDecoded.Items.Count-1);
         }
+
+        void refresh() { Render(0); }
+
+        void Remember(byte[] frame, string direction)
+        {
+            captures.Add(new CapturedFrame { Frame = frame, Direction = direction });
+        }
+
+        void Import(byte[] bytes, string direction, string origin)
+        {
+            FrameReader reader = new FrameReader();
+            foreach (byte[] b in reader.Feed(bytes, bytes.Length, true))
+            {
+                Remember(b, direction);
+                richTextBoxSrc.AppendText("//" + (direction == "OUT" ? "S" : "R") + " by " + origin +
+                    Environment.NewLine + FrameReader.Hex(b, 0, b.Length) + Environment.NewLine);
+            }
+        }
+
+        public void LoadFileBinary(string fname)
+        {
+            int start = captures.Count;
+            Import(File.ReadAllBytes(fname), "IN", "File");
+            Render(start);
+        }
+
+        void ImportText(string text, string origin)
+        {
+            int start = captures.Count;
+            string direction = "IN";
+            StringBuilder hex = new StringBuilder();
+            using (StringReader lines = new StringReader(text))
+            {
+                string line;
+                while ((line = lines.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (line.StartsWith("//R") || line.StartsWith("//S"))
+                    {
+                        Import(FrameReader.ParseHex(hex.ToString()), direction, origin);
+                        hex.Length = 0;
+                        direction = line[2] == 'S' ? "OUT" : "IN";
+                    }
+                    int comment = line.IndexOf("//", StringComparison.Ordinal);
+                    if (comment >= 0) line = line.Substring(0, comment);
+                    hex.AppendLine(line);
+                }
+            }
+            Import(FrameReader.ParseHex(hex.ToString()), direction, origin);
+            Render(start);
+        }
+
+        private void LoadFileText(string fname) { ImportText(File.ReadAllText(fname), "File"); }
+
         string findSamplesPath()
         {
             string[] paths = new string[]
             {
+                Path.Combine(Application.StartupPath, "samples"),
                 "./samples",
                 "../samples",
                 "../../samples",
@@ -559,7 +309,6 @@ namespace TuyaMCUAnalyzer
                 for (int i = 0; i < samples.Length; i++)
                 {
                     string path = samples[i];
-                    path = path.Replace('/', '\\');
                     string lenStr = formatByteSize(path);
                     var item2 = new System.Windows.Forms.ToolStripMenuItem()
                     {
@@ -672,44 +421,7 @@ namespace TuyaMCUAnalyzer
             comboBoxBaud.SelectedIndex = 0;
             scanForExamplesCaptures();
             setDualCaptureEnabled(false);
-            typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(listViewDecoded, true, null);
             refresh();
-        }
-        public void LoadFileBinary(string fname)
-        {
-            byte[] bytes = File.ReadAllBytes(fname);
-            string data;
-            data = "";
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                data += bytes[i].ToString("X2");
-            }
-            SplitAndProcessString(data, "55AA", "File");
-        }
-
-        private void SplitAndProcessString(string inputString, string marker, string origin)
-        {
-            // Use a regex to find all matches of the pattern including the marker
-            string pattern = $"({Regex.Escape(marker)}.*?)(?={marker}|$)"; // Match marker and following content
-            MatchCollection matches = Regex.Matches(inputString, pattern);
-
-            // Process each match
-            foreach (Match match in matches)
-            {
-                SetData("//R by " + origin + " ...\n" + match.Value + "\n");
-            }
-        }
-
-        private void SetData(string data)
-        {
-            richTextBoxSrc.AppendText(data);
-            // refresh();
-        }
-        private void LoadFileText(string fname)
-        {
-            string data;
-            data = File.ReadAllText(fname);
-            SplitAndProcessString(data, "55AA", "File");
         }
         private void LoadFile(string fname)
         {
@@ -815,7 +527,7 @@ namespace TuyaMCUAnalyzer
         private void openTextToolStripMenuItem_Click(object sender, EventArgs e)
         {
             OpenFileDialog openFileDialog = new OpenFileDialog();
-            openFileDialog.Filter = "Text files (*.txt)|*.bin|All files (*.*)|*.*";
+            openFileDialog.Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*";
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 string fileName = openFileDialog.FileName;
@@ -835,7 +547,7 @@ namespace TuyaMCUAnalyzer
             {
                 checkBoxRealtimeDual.Checked = b;
             }
-            if(b)
+            if (b && portRX == null)
             {
                 portRX = new SinglePort(buttonOpenCloseRX, comboBoxPortRX, labelRXStats, addPacketRX, comboBoxBaud);         
                 portTX = new SinglePort(buttonOpenCloseTX, comboBoxPortTX, labelTXStats, addPacketTX, comboBoxBaud);
@@ -848,12 +560,9 @@ namespace TuyaMCUAnalyzer
                 // ignore
                 return;
             }
-            string s;
-            s = "";
-            for (int i = 0; i < data.Length; i++)
-            {
-                s += data[i].ToString("X2");
-            }
+            string s = FrameReader.Hex(data, 0, data.Length);
+            Remember(data, marker == "R" ? "IN" : "OUT");
+            Render(captures.Count - 1);
             string final = "//"+marker+" " + DateTime.Now + " " + comment + Environment.NewLine
                 + s + Environment.NewLine;
             RichTextBoxExtensions.AppendText(richTextBoxSrc, final, c);
@@ -940,7 +649,10 @@ namespace TuyaMCUAnalyzer
 
         private void buttonClear_Click(object sender, EventArgs e)
         {
+            captures.Clear();
+            listViewAvailableIDs.Items.Clear();
             richTextBoxSrc.Text = "";
+            if (portRX != null) { portRX.ClearPending(); portTX.ClearPending(); }
             textBox_decode.Text = "";
             listViewDecoded.Items.Clear();
             if (checkBoxRealtimeDual.Checked)
@@ -1004,15 +716,10 @@ namespace TuyaMCUAnalyzer
 
         }
 
-        private void richTextBoxSrcChanged(object sender, EventArgs e)
-        {
-            refresh();
-        }
-
         private void cb_decode_Click(object sender, EventArgs e)
         {
             string entry = textBox_decode.Text.ToUpper();
-            SplitAndProcessString(entry.Replace(" ", string.Empty), "55AA", "Decode entry");
+            ImportText(entry, "Decode entry");
         }
 
         private void timer1_Tick(object sender, EventArgs e)
@@ -1030,3 +737,4 @@ namespace TuyaMCUAnalyzer
         }
     }
 }
+

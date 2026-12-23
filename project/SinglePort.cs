@@ -18,7 +18,7 @@ namespace TuyaMCUAnalyzer
         SerialPort serial;
 
         byte[] tmpBytes = new byte[2048];
-        ByteRingBuffer incoming = new ByteRingBuffer();
+        readonly FrameReader incoming = new FrameReader();
         public delegate void PacketHandlerDelegate(byte[] data);
         PacketHandlerDelegate receiveCallback;
         
@@ -31,92 +31,33 @@ namespace TuyaMCUAnalyzer
             this.receiveCallback = cb;
             this.comboBoxBaud = comboBoxBaud;
             
-            RemoveClickEvent(this.buttonOpen);
-            this.buttonOpen.Click += buttonOpen_Click;
-
-
-          //  Thread thread = new Thread(new ThreadStart(threadReceive));
-          //  thread.Start();
+            buttonOpen.Click += buttonOpen_Click;
         }
-        private void RemoveClickEvent(Button b)
-        {
-            FieldInfo f1 = typeof(Control).GetField("EventClick",
-                BindingFlags.Static | BindingFlags.NonPublic);
 
-            object obj = f1.GetValue(b);
-            PropertyInfo pi = b.GetType().GetProperty("Events",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+        public void ClearPending() { incoming.Clear(); }
 
-            EventHandlerList list = (EventHandlerList)pi.GetValue(b, null);
-            list.RemoveHandler(obj, list[obj]);
-        }
-        public void refreshStats()
-        {
-            int s = incoming.getSize();
-            labelState.Invoke((MethodInvoker)delegate {
-                labelState.Text = "Currently in ringbuffer: " + s + ", total recv: "+ totalBytesReceived;
-            });
-        }
-        public void threadReceive()
-        {
-            while (true)
-            {
-                runFrame();
-                Thread.Sleep(1);
-            }
-        }
         public void runFrame()
         {
-
-            if (serial != null)
+            if (serial == null || !serial.IsOpen) return;
+            try
             {
-                if (serial.IsOpen)
+                // Bound work per UI tick and preserve partial frames between reads.
+                for (int i = 0; i < 8; i++)
                 {
-                    while (serial.BytesToRead > 0)
-                    {
-                        int c = serial.BytesToRead;
-                        serial.Read(tmpBytes, 0, c);
-                        incoming.addData(tmpBytes, c);
-                        totalBytesReceived += c;
-                    }
+                    int available = Math.Min(serial.BytesToRead, tmpBytes.Length);
+                    if (available == 0) break;
+                    int count = serial.Read(tmpBytes, 0, available);
+                    if (count == 0) break;
+                    totalBytesReceived += count;
+                    foreach (byte[] frame in incoming.Feed(tmpBytes, count, false))
+                        receiveCallback(frame);
                 }
+                labelState.Text = "Buffered: " + incoming.Count + ", total recv: " + totalBytesReceived;
             }
-            processIncoming();
-            refreshStats();
+            catch (System.IO.IOException ex) { closePort(); labelState.Text = ex.Message; }
+            catch (InvalidOperationException ex) { closePort(); labelState.Text = ex.Message; }
         }
-        void processIncoming()
-        {
-            if (incoming.getSize() < 6)
-            {
-                return;
-            }
-            byte a = incoming.getByte(0);
-            byte b = incoming.getByte(1);
-            byte v = incoming.getByte(2);
-            byte cmd = incoming.getByte(3);
-            short len = incoming.getShort(4);
-            if (a == 0x55 && b == 0xaa)
-            {
-                int totalLen = 6 + len + 1;
-                if (totalLen > incoming.getSize())
-                    return;
-                byte[] dat = incoming.getDataFromTo(0, totalLen);
-                addReceived(dat);
-                incoming.consumeBytes(totalLen);
-                refreshStats();
-            }
-            else
-            {
-                incoming.consumeBytes(1);
-                refreshStats();
-            }
-        }
-        void addReceived(byte[] dat)
-        {
-            labelState.Invoke((MethodInvoker)delegate {
-                this.receiveCallback(dat);
-            });
-        }
+
         bool openPort()
         {
             try
@@ -132,7 +73,6 @@ namespace TuyaMCUAnalyzer
             }
             try
             {
-                serial.ReadBufferSize = 4096 * 2;
                 serial.ReadBufferSize = 3000000;
             }
             catch (Exception)
@@ -146,23 +86,21 @@ namespace TuyaMCUAnalyzer
             catch (Exception)
             {
                 //addError("Serial port open exception: " + ex.ToString() + Environment.NewLine);
-                onComClose();
+                closePort();
                 return true;
             }
             return false;
         }
-        void onComClose()
-        {
-            buttonOpen.Enabled = true;
-            buttonOpen.Text = "Open";
-        }
         public void closePort()
         {
-            if (serial != null)
+            SerialPort old = serial;
+            serial = null;
+            incoming.Clear();
+            buttonOpen.Text = "Open";
+            if (old != null)
             {
-                serial.Close();
-                serial.Dispose();
-                serial = null;
+                try { old.Dispose(); }
+                catch (System.IO.IOException ex) { labelState.Text = ex.Message; }
             }
         }
         void tryOpenPort()
@@ -172,14 +110,12 @@ namespace TuyaMCUAnalyzer
                 if (serial.IsOpen)
                     return;
             }
-            incoming.clearBuffer();
+            incoming.Clear();
             if (openPort() == false)
             {
                 buttonOpen.Text = "Close";
             }
-            else
-            {
-            }
+
         }
         private void buttonOpen_Click(object sender, EventArgs e)
         {
@@ -196,3 +132,4 @@ namespace TuyaMCUAnalyzer
         }
     }
 }
+
