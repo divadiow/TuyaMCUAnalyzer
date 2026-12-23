@@ -72,7 +72,9 @@ namespace TuyaMCUAnalyzer
             XmlDocument doc = new XmlDocument();
             doc.XmlResolver = null;
             XmlReaderSettings settings = new XmlReaderSettings();
+#pragma warning disable 618 // .NET 2.0 predates DtdProcessing
             settings.ProhibitDtd = true;
+#pragma warning restore 618
             settings.XmlResolver = null;
             using (FileStream stream = File.OpenRead(path))
             {

@@ -305,6 +305,7 @@ namespace TuyaMCUAnalyzer
             try
             {
                 string samplesDir = findSamplesPath();
+                if (samplesDir.Length == 0) { examplesToolStripMenuItem.Enabled = false; return; }
                 string[] samples = Directory.GetFiles(samplesDir);
                 for (int i = 0; i < samples.Length; i++)
                 {
@@ -322,7 +323,7 @@ namespace TuyaMCUAnalyzer
             }
             catch(Exception)
             {
-                MessageBox.Show("No examples found? Get sample captures from Github!");
+                examplesToolStripMenuItem.Enabled = false;
             }
         }
         bool parseTuyaColor(string s, out Color c)
@@ -426,7 +427,7 @@ namespace TuyaMCUAnalyzer
         private void LoadFile(string fname)
         {
             string ext = Path.GetExtension(fname);
-            if (ext == ".bin")
+            if (String.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase))
             {
                 LoadFileBinary(fname);
             }

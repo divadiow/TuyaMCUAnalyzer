@@ -10,4 +10,5 @@ mcs -sdk:2 -r:System.Windows.Forms -r:System.Drawing -r:System.Data -r:System.Co
   -resource:"$work/form.resources",TuyaMCUAnalyzer.FormTuyaMCUAnalyzer.resources \
   -resource:"$work/properties.resources",TuyaMCUAnalyzer.Properties.Resources.resources \
   -main:FormsTests -out:"$work/FormsTests.exe" project/*.cs project/Properties/*.cs tests/FormsTests.cs
-xvfb-run -a mono "$work/FormsTests.exe"
+cp -r project/samples project/DP-Light.xml "$work/"
+timeout 60 xvfb-run -a mono "$work/FormsTests.exe"

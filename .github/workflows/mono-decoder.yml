@@ -2,6 +2,9 @@ name: Mono decoder tests
 on:
   push:
     branches: [mono-protocol-decoder]
+concurrency:
+  group: mono-decoder-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
