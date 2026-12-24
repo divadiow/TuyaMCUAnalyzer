@@ -1,14 +1,9 @@
 ﻿using System;
-using System.CodeDom;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
 using System.Drawing;
 using System.IO;
 using System.IO.Ports;
-using System.Net.NetworkInformation;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 
@@ -16,25 +11,31 @@ namespace TuyaMCUAnalyzer
 {
     public partial class FormTuyaMCUAnalyzer : Form
     {
-        Dictionary<int, IDTracker> vars = new Dictionary<int, IDTracker>();
-        IDsTracker tracker;
+        readonly IDsTracker tracker = new IDsTracker();
+        readonly ToolStripComboBox sources = new ToolStripComboBox();
+        readonly ToolStripMenuItem follow = new ToolStripMenuItem("Follow latest");
+        readonly ToolStripMenuItem resync = new ToolStripMenuItem("Resync UART");
         SinglePort portRX, portTX;
+        Capture active, live;
+        int nextSource, rendered, rawLength, scanTicks;
+        bool batching, redraw;
 
         public FormTuyaMCUAnalyzer()
         {
             InitializeComponent();
+            tabPage1.FontChanged += delegate { SetCaptureMinimum(); };
+            SetCaptureMinimum();
+            Rectangle work = Screen.FromControl(this).WorkingArea;
+            Size = new Size(Math.Min(Width, work.Width), Math.Min(Height, work.Height));
             ConfigureDecoder();
         }
-        sealed class CapturedFrame
+        void SetCaptureMinimum()
         {
-            public byte[] Frame;
-            public string Direction;
-            public ProductReport Product;
+            // Preserve room for the input and tracker even when the scaled
+            // minimum window is larger than the desktop.
+            tabPage1.AutoScrollMinSize = new Size(70 * Font.Height, 36 * Font.Height);
         }
 
-        readonly List<CapturedFrame> captures = new List<CapturedFrame>();
-        Profile profile;
-        Family family;
         readonly ToolStripMenuItem profiles = new ToolStripMenuItem("Profile: generic");
         readonly ToolStripMenuItem protocol = new ToolStripMenuItem("Protocol: Auto");
 
@@ -71,27 +72,53 @@ namespace TuyaMCUAnalyzer
                     case 1: result = String.CompareOrdinal(a.type.ToString(), b.type.ToString()); break;
                     case 2: result = a.Count.CompareTo(b.Count); break;
                     case 3: result = CompareValues(a, b); break;
+                    case 4:
+                        bool an = a.intValues.Count > 0, bn = b.intValues.Count > 0;
+                        result = an != bn ? (an ? -1 : 1) : an ? a.LatestNumber.CompareTo(b.LatestNumber)
+                            : String.CompareOrdinal(a.Latest, b.Latest);
+                        break;
+                    case 5: result = a.Changes.CompareTo(b.Changes); break;
+                    case 6: result = String.CompareOrdinal(a.Role, b.Role); break;
+                    case 7: result = a.Reports.CompareTo(b.Reports); break;
                     default: result = a.id.CompareTo(b.id); break;
                 }
                 if (result == 0) result = a.id.CompareTo(b.id);
+                if (result == 0) result = ((int)a.type).CompareTo((int)b.type);
+                if (result == 0) result = String.CompareOrdinal(a.Role, b.Role);
                 return Direction * result;
             }
         }
 
         void UpdateTrackerHeaders()
         {
-            string[] names = { "ID", "Type", "VCnt", "Values" };
+            string[] names = { "ID", "Type", "VCnt", "Values", "Latest", "Changes", "Role", "Seen" };
             names[trackerOrder.Column] += trackerOrder.Direction == 1 ? " ▲" : " ▼";
             for (int i = 0; i < names.Length; i++) listViewAvailableIDs.Columns[i].Text = names[i];
         }
 
         void ConfigureDecoder()
         {
-            tracker = new IDsTracker();
-            CHDecoded.Width = 270;
+            textBox_decode.Multiline = true;
+            textBox_decode.MaxLength = 0;
+            textBox_decode.ScrollBars = ScrollBars.Vertical;
+            checkBoxPauseUART.Text = "Pause and discard incoming bytes";
+            checkBoxPauseUART.CheckedChanged += PauseChanged;
+            groupBox1.Text = "UART and datapoints";
+            label4.AutoSize = false;
+            label4.AutoEllipsis = true;
+            label4.Size = new Size(groupBox1.ClientSize.Width - 24, listViewAvailableIDs.Top - label4.Top - 5);
+            listViewAvailableIDs.Anchor |= AnchorStyles.Top | AnchorStyles.Bottom;
+            CHDecoded.Width = 230;
             CHData.Width = 155;
-            listViewDecoded.Columns.Add("Command", 175);
-            listViewDecoded.Columns.Add("Profile", 260);
+            CHDPid.Text = "ID hex";
+            listViewDecoded.Columns.Add("Command", 160);
+            listViewDecoded.Columns.Add("Annotation", 195);
+            listViewDecoded.Columns.Add("Frame", 65);
+            listViewDecoded.Columns.Add("Time / marker", 120);
+            listViewDecoded.Columns.Add("Source", 230);
+            listViewDecoded.Columns.Add("Manual profile", 190);
+            listViewDecoded.Columns.Add("DP #", 50);
+            SetColumnOrder(listViewDecoded, new int[] { 13, 0, 3, 9, 12, 11, 8, 14, 5, 6, 7, 1, 2, 4, 10, 15, 16, 17 });
             listViewDecoded.FullRowSelect = true;
             listViewDecoded.DoubleClick += delegate {
                 if (listViewDecoded.SelectedItems.Count == 0) return;
@@ -114,55 +141,123 @@ namespace TuyaMCUAnalyzer
                 }
             };
             listViewAvailableIDs.Sorting = SortOrder.None;
-            int[] widths = { 44, 74, 60, 138 };
+            listViewAvailableIDs.FullRowSelect = true;
+            listViewAvailableIDs.ShowItemToolTips = true;
+            listViewAvailableIDs.Columns.Add("Latest", 77);
+            listViewAvailableIDs.Columns.Add("Changes", 76);
+            listViewAvailableIDs.Columns.Add("Role", 65);
+            listViewAvailableIDs.Columns.Add("Seen", 55);
+            int[] widths = { 38, 60, 56, 155 };
             for (int i = 0; i < widths.Length; i++) listViewAvailableIDs.Columns[i].Width = widths[i];
+            SetColumnOrder(listViewAvailableIDs, new int[] { 0, 1, 6, 4, 5, 2, 3, 7 });
+            listViewAvailableIDs.DoubleClick += delegate {
+                if (listViewAvailableIDs.SelectedItems.Count == 0) return;
+                IDTracker item = (IDTracker)listViewAvailableIDs.SelectedItems[0].Tag;
+                foreach (ListViewItem row in listViewDecoded.Items)
+                    if (row.SubItems[13].Text == item.LatestFrame.ToString() &&
+                        row.SubItems[5].Text == item.id.ToString("X2") &&
+                        row.SubItems[6].Text == ((int)item.type).ToString("X2"))
+                    {
+                        follow.Checked = false;
+                        listViewDecoded.SelectedItems.Clear();
+                        row.Selected = true;
+                        row.EnsureVisible();
+                        listViewDecoded.Focus();
+                        break;
+                    }
+            };
             UpdateTrackerHeaders();
             listViewAvailableIDs.ColumnClick += delegate(object sender, ColumnClickEventArgs e) {
                 trackerOrder.Direction = e.Column == trackerOrder.Column ? -trackerOrder.Direction : 1;
                 trackerOrder.Column = e.Column;
                 UpdateTrackerHeaders();
                 listViewAvailableIDs.BeginUpdate();
-                try { tracker.display(listViewAvailableIDs, vars, trackerOrder); }
+                try { tracker.Display(listViewAvailableIDs, trackerOrder); }
                 finally { listViewAvailableIDs.EndUpdate(); }
             };
+            sources.DropDownStyle = ComboBoxStyle.DropDownList;
+            sources.AutoSize = false;
+            sources.Width = 260;
+            sources.DropDownWidth = 560;
+            sources.SelectedIndexChanged += delegate {
+                active = sources.SelectedItem as Capture;
+                richTextBoxSrc.Text = active == null ? "" : active.Raw.ToString();
+                rawLength = active == null ? 0 : active.Raw.Length;
+                refresh();
+            };
+            menuStrip1.Items.Add(new ToolStripLabel("Capture"));
+            menuStrip1.Items.Add(sources);
             menuStrip1.Items.Add(protocol);
             foreach (Family mode in Enum.GetValues(typeof(Family)))
             {
                 Family choice = mode;
                 protocol.DropDownItems.Add(choice.ToString(), null, delegate {
-                    family = choice;
-                    protocol.Text = "Protocol: " + family;
+                    if (active != null) active.Family = choice;
                     refresh();
                 });
             }
             menuStrip1.Items.Add(profiles);
             DiscoverProfiles();
+            follow.CheckedChanged += delegate { follow.Text = follow.Checked ? "Follow latest: on" : "Follow latest: off"; };
+            follow.Checked = follow.CheckOnClick = true;
+            menuStrip1.Items.Add(follow);
+            menuStrip1.Items.Add(resync);
+            resync.Click += delegate {
+                if (live == null || live != active) return;
+                live.Finish();
+                live.Raw.AppendLine("//RESYNC");
+                ShowLive();
+            };
             FormClosed += delegate {
                 if (portRX != null) portRX.closePort();
                 if (portTX != null) portTX.closePort();
             };
         }
 
-        readonly List<Profile> discovered = new List<Profile>();
-        bool matchProduct;
-        ProductReport live = new ProductReport();
+        static void SetColumnOrder(ListView view, int[] order)
+        {
+            for (int i = 0; i < order.Length; i++) view.Columns[order[i]].DisplayIndex = i;
+        }
+
+        void UpdateStatus()
+        {
+            resync.Enabled = live != null && live == active;
+            profiles.Enabled = protocol.Enabled = active != null;
+            protocol.Text = "Protocol: " + (active == null ? Family.Auto : active.Family);
+            profiles.Text = "Profile: " + (active == null || active.Profile == null ? "generic" :
+                active.Blocked ? "blocked" : active.Profile.Name);
+            label3.Text = active == null ? "Open a capture, paste hex or enable UART. Double-click a row for the full frame." :
+                active.Frames.Count + " frames   |   " + active.Invalid + " bad checksums   |   " +
+                (active.Bytes - active.ValidBytes - active.Pending) + " bytes outside valid frames   |   " +
+                active.Pending + " pending   |   " + active.IgnoredLines + " lines with ignored text";
+            string identity = "No product report";
+            if (active != null)
+            {
+                ProductReport report = active.Product;
+                if (report.Conflict) identity = "Conflicting product reports";
+                else if (report.Identity != null) identity = "Version / PID / firmware\n" + report.Identity;
+                if (report.Unsupported) identity += "\nUnreadable product report";
+                if (active.Blocked) identity += "\nProfile blocked by product mismatch";
+                else if (active.Profile != null) identity += "\n" + ProfileLabel();
+            }
+            label4.Text = identity + "\n\nDouble-click a DP to find its latest frame.\nVCnt counts distinct values. Seen counts samples.";
+        }
+
+        string ProfileLabel()
+        {
+            if (active.Profile == null) return "";
+            if (active.Blocked) return "Blocked: " + active.Profile.Name;
+            return active.Profile.Name + (active.Profile.Identity == null || active.Product.Identity == null ||
+                active.Product.Unsupported ? " (unverified)" : " (manual)");
+        }
 
         void DiscoverProfiles()
         {
             profiles.DropDownItems.Clear();
-            discovered.Clear();
             profiles.DropDownItems.Add("Generic", null, delegate { SelectProfile(null); });
-            profiles.DropDownItems.Add("Match product and firmware", null, delegate {
-                profile = null;
-                matchProduct = true;
-                profiles.Text = "Profile: match PID";
-                refresh();
-            });
             profiles.DropDownItems.Add(new ToolStripSeparator());
             string folder = Path.Combine(Application.StartupPath, "profiles");
             List<string> files = new List<string>();
-            string rgb = Path.Combine(Application.StartupPath, "DP-Light.xml");
-            if (File.Exists(rgb)) files.Add(rgb);
             try
             {
                 if (Directory.Exists(folder))
@@ -179,7 +274,6 @@ namespace TuyaMCUAnalyzer
                 try
                 {
                     Profile candidate = new Profile(path);
-                    discovered.Add(candidate);
                     ToolStripItem item = profiles.DropDownItems.Add(candidate.Name.Replace("&", "&&"), null,
                         delegate { SelectProfile(path); });
                     item.ToolTipText = Path.GetFileName(path) + " " + candidate.Identity;
@@ -193,7 +287,7 @@ namespace TuyaMCUAnalyzer
             }
             profiles.DropDownItems.Add(new ToolStripSeparator());
             profiles.DropDownItems.Add("Rescan profiles", null, delegate {
-                BeginInvoke((MethodInvoker)delegate { DiscoverProfiles(); refresh(); });
+                BeginInvoke((MethodInvoker)RescanProfiles);
             });
             profiles.DropDownItems.Add("Open XML profile...", null, delegate {
                 using (OpenFileDialog dialog = new OpenFileDialog())
@@ -204,42 +298,65 @@ namespace TuyaMCUAnalyzer
             });
         }
 
+        void RescanProfiles()
+        {
+            DiscoverProfiles();
+            List<string> failed = new List<string>();
+            foreach (Capture source in sources.Items)
+            {
+                if (source.ProfilePath == null) continue;
+                try { source.Profile = new Profile(source.ProfilePath); }
+                catch (Exception ex)
+                {
+                    failed.Add(source.Name + " — " + ex.Message);
+                    source.Profile = null;
+                    source.ProfilePath = null;
+                }
+            }
+            refresh();
+            if (failed.Count > 0) MessageBox.Show(this, String.Join(Environment.NewLine, failed.ToArray()),
+                "Reverted to generic decoding");
+        }
+
         void SelectProfile(string path)
         {
-            try { profile = path == null ? null : new Profile(path); }
+            if (active == null) return;
+            try { active.Profile = path == null ? null : new Profile(path); }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, "Could not load profile");
                 return;
             }
-            matchProduct = false;
-            profiles.Text = "Profile: " + (profile == null ? "generic" : profile.Name);
+            active.ProfilePath = path;
             refresh();
         }
 
-        void Display(CapturedFrame capture)
+        void Display(Capture.Frame capture, int number)
         {
-            byte[] b = capture.Frame;
+            byte[] b = capture.Data;
             int cmd = b[3];
-            Packet packet = new Packet(b, family);
+            Packet packet = new Packet(b, active.Family);
+            bool network = cmd == 0x2b || (packet.Legacy ? cmd == 2 : cmd == 3);
+            bool clock = cmd == 0x1c || (packet.Legacy ? cmd == 6 : cmd == 0x0c);
             if ((checkBoxHIdeHeartbeat.Checked && cmd == 0) ||
-                (checkBoxHideWiFiState.Checked && (packet.Legacy ? cmd == 2 : cmd == 3)) ||
-                (checkBoxHideDate.Checked && (cmd == 0x1c || (packet.Legacy && cmd == 6)))) return;
+                (checkBoxHideWiFiState.Checked && network) ||
+                (checkBoxHideDate.Checked && clock)) return;
 
-            Profile selected = matchProduct ? capture.Product.Match(discovered) : profile;
-            bool mismatch = selected != null && selected.Identity != null &&
-                (capture.Product.Conflict || (capture.Product.Identity != null &&
-                 capture.Product.Identity != selected.Identity));
-            if (mismatch) selected = null;
+            Profile selected = active.Blocked ? null : active.Profile;
             string command = packet.Info;
-            if (selected != null && packet.Valid) command += " " + selected.Command(b);
+            if (selected != null && packet.Valid && packet.Warning.Length == 0)
+            {
+                string annotation = selected.Command(b);
+                if (annotation.Length > 0) command += " " + annotation;
+            }
             string raw = FrameReader.Hex(b, 0, b.Length);
             for (int i = 0; i < Math.Max(1, packet.Points.Count); i++)
             {
                 string[] fields = new string[] {
                     capture.Direction, "55 AA", b[2].ToString("X2"), cmd.ToString("X2"),
                     (b.Length-7).ToString("X4"), "", "", "", "", "",
-                    b[b.Length-1].ToString("X2"), command, ""
+                    b[b.Length-1].ToString("X2"), command, "", number.ToString(), capture.Time,
+                    active.Name, ProfileLabel(), packet.Points.Count == 0 ? "" : (i + 1).ToString()
                 };
                 Color color = Color.Empty;
                 if (packet.Points.Count == 0)
@@ -260,13 +377,10 @@ namespace TuyaMCUAnalyzer
                     if (!p.Standard) fields[9] += " (nonstandard)";
                     if (packet.Valid && packet.Warning.Length == 0)
                     {
-                        if (p.Numeric) tracker.addValueInt(p.Id, type, p.Number, vars);
-                        else tracker.addValueStr(p.Id, type, value, vars);
+                        if (p.Standard) tracker.Observe(p, cmd, value, number);
                         if (selected != null) fields[12] = selected.Describe(p);
-                        if (matchProduct && fields[12].Length != 0)
-                            fields[12] = selected.Name + " / " + fields[12];
                         Color preview;
-                        if (checkBoxDecodeColors.Checked && p.Data.Length == 12 && parseTuyaColor(p.Text, out preview))
+                        if (checkBoxDecodeColors.Checked && p.Type == 3 && p.Data.Length == 12 && parseTuyaColor(p.Text, out preview))
                         {
                             color = preview;
                             fields[9] += " Col: ■";
@@ -274,13 +388,11 @@ namespace TuyaMCUAnalyzer
                     }
                 }
                 if (packet.Warning.Length != 0) fields[9] = packet.Warning + " " + fields[9];
-                if (mismatch) fields[12] = "Product mismatch";
-                if (matchProduct && cmd == 1 && packet.Valid && b.Length > 7)
-                    fields[12] = selected == null ? "No unique match" : selected.Name;
                 ListViewItem row = new ListViewItem(fields);
                 row.Tag = raw;
                 row.UseItemStyleForSubItems = false;
-                row.SubItems[0].ForeColor = capture.Direction == "OUT" ? Color.Red : Color.Blue;
+                row.SubItems[0].ForeColor = capture.Direction == "OUT" ? Color.Red :
+                    capture.Direction == "IN" ? Color.Blue : Color.Gray;
                 row.SubItems[2].ForeColor = Color.Magenta;
                 row.SubItems[3].ForeColor = Color.Red;
                 row.SubItems[4].ForeColor = Color.Green;
@@ -298,74 +410,52 @@ namespace TuyaMCUAnalyzer
             {
                 if (start == 0)
                 {
-                    vars.Clear();
+                    tracker.Clear();
                     listViewDecoded.Items.Clear();
                 }
-                for (int i = start; i < captures.Count; i++) Display(captures[i]);
-                tracker.display(listViewAvailableIDs, vars, trackerOrder);
+                rendered = active == null ? 0 : active.Frames.Count;
+                for (int i = start; i < rendered; i++) Display(active.Frames[i], i + 1);
+                tracker.Display(listViewAvailableIDs, trackerOrder);
             }
             finally
             {
                 listViewAvailableIDs.EndUpdate();
                 listViewDecoded.EndUpdate();
             }
-            if (listViewDecoded.Items.Count > 0) listViewDecoded.EnsureVisible(listViewDecoded.Items.Count-1);
+            if (follow.Checked && listViewDecoded.Items.Count > 0)
+                listViewDecoded.EnsureVisible(listViewDecoded.Items.Count - 1);
+            UpdateStatus();
         }
 
         void refresh() { Render(0); }
 
-        bool Remember(byte[] frame, string direction, ProductReport product)
+        Capture NewCapture(string name)
         {
-            captures.Add(new CapturedFrame { Frame = frame, Direction = direction, Product = product });
-            return product.Observe(frame);
-        }
-
-        void Import(byte[] bytes, string direction, string origin, ProductReport product)
-        {
-            FrameReader reader = new FrameReader();
-            foreach (byte[] b in reader.Feed(bytes, bytes.Length, true))
-            {
-                Remember(b, direction, product);
-                richTextBoxSrc.AppendText("//" + (direction == "OUT" ? "S" : "R") + " by " + origin +
-                    Environment.NewLine + FrameReader.Hex(b, 0, b.Length) + Environment.NewLine);
-            }
+            return new Capture((++nextSource) + " · " + name);
         }
 
         public void LoadFileBinary(string fname)
         {
-            int start = captures.Count;
-            Import(File.ReadAllBytes(fname), "IN", "File", new ProductReport());
-            Render(start);
+            ImportBinary(fname, File.ReadAllBytes(fname));
+        }
+
+        void ImportBinary(string fname, byte[] bytes)
+        {
+            Capture source = NewCapture(Path.GetFileName(fname));
+            for (int i = 0; i < bytes.Length; i += 32)
+                source.Raw.AppendLine(FrameReader.Hex(bytes, i, Math.Min(32, bytes.Length - i)));
+            source.Feed(bytes, "?", "", true);
+            sources.SelectedIndex = sources.Items.Add(source);
         }
 
         void ImportText(string text, string origin)
         {
-            int start = captures.Count;
-            ProductReport product = new ProductReport();
-            string direction = "IN";
-            StringBuilder hex = new StringBuilder();
-            using (StringReader lines = new StringReader(text))
-            {
-                string line;
-                while ((line = lines.ReadLine()) != null)
-                {
-                    line = line.Trim();
-                    if (line.StartsWith("//R") || line.StartsWith("//S"))
-                    {
-                        Import(FrameReader.ParseHex(hex.ToString()), direction, origin, product);
-                        hex.Length = 0;
-                        direction = line[2] == 'S' ? "OUT" : "IN";
-                    }
-                    int comment = line.IndexOf("//", StringComparison.Ordinal);
-                    if (comment >= 0) line = line.Substring(0, comment);
-                    hex.AppendLine(line);
-                }
-            }
-            Import(FrameReader.ParseHex(hex.ToString()), direction, origin, product);
-            Render(start);
+            Capture source = NewCapture(origin);
+            source.ReadText(text);
+            sources.SelectedIndex = sources.Items.Add(source);
         }
 
-        private void LoadFileText(string fname) { ImportText(File.ReadAllText(fname), "File"); }
+        private void LoadFileText(string fname) { ImportText(File.ReadAllText(fname), Path.GetFileName(fname)); }
 
         string findSamplesPath()
         {
@@ -416,7 +506,7 @@ namespace TuyaMCUAnalyzer
                     var item2 = new System.Windows.Forms.ToolStripMenuItem()
                     {
                         Name = "Test",
-                        Text = path + "    " + lenStr,
+                        Text = Path.GetFileName(path).Replace("&", "&&") + "    " + lenStr,
                         Tag = path
                     };
                     item2.Click += exampleClickListener;
@@ -430,6 +520,7 @@ namespace TuyaMCUAnalyzer
         }
         bool parseTuyaColor(string s, out Color c)
         {
+            c = Color.Empty;
             try
             {
                 if (s.Length == 12)
@@ -442,6 +533,7 @@ namespace TuyaMCUAnalyzer
                     int hue = int.Parse(substrings[0], System.Globalization.NumberStyles.HexNumber);
                     int sat1000 = int.Parse(substrings[1], System.Globalization.NumberStyles.HexNumber);
                     int val1000 = int.Parse(substrings[2], System.Globalization.NumberStyles.HexNumber);
+                    if (hue > 360 || sat1000 > 1000 || val1000 > 1000) return false;
                     c = HsvToRgb(hue, sat1000 * 0.001, val1000 * 0.001);
                     return true;
                 }
@@ -512,7 +604,7 @@ namespace TuyaMCUAnalyzer
         // Method to escape CSV values (in case they contain commas, quotes, etc.)
         private string EscapeCsvValue(string value)
         {
-            if (value.Contains(",") || value.Contains("\"") || value.Contains("\n"))
+            if (value.Contains(",") || value.Contains("\"") || value.Contains("\n") || value.Contains("\r"))
             {
                 return $"\"{value.Replace("\"", "\"\"")}\"";  // Escape quotes by doubling them
             }
@@ -528,21 +620,29 @@ namespace TuyaMCUAnalyzer
         }
         private void LoadFile(string fname)
         {
-            string ext = Path.GetExtension(fname);
-            if (String.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase))
-            {
-                LoadFileBinary(fname);
-            }
-            else
-            {
-                LoadFileText(fname);
-            }
+            // Several bundled .txt recordings contain literal 55 AA bytes,
+            // sometimes after an ASCII timestamp. These are not UTF-8 text.
+            byte[] data = File.ReadAllBytes(fname);
+            for (int i = 1; i < data.Length; i++)
+                if (data[i-1] == 0x55 && data[i] == 0xaa) { ImportBinary(fname, data); return; }
+            if (String.Equals(Path.GetExtension(fname), ".bin", StringComparison.OrdinalIgnoreCase))
+                ImportBinary(fname, data);
+            else using (StreamReader reader = new StreamReader(new MemoryStream(data), true))
+                ImportText(reader.ReadToEnd(), Path.GetFileName(fname));
         }
+
+        void OpenCapture(string path, MethodInvoker load)
+        {
+            try { load(); }
+            catch (IOException ex) { MessageBox.Show(this, ex.Message, Path.GetFileName(path)); }
+            catch (UnauthorizedAccessException ex) { MessageBox.Show(this, ex.Message, Path.GetFileName(path)); }
+        }
+
         private void exampleClickListener(object sender, EventArgs e)
         {
             ToolStripMenuItem it = (ToolStripMenuItem)sender;
             string path = it.Tag as string;
-            LoadFile(path);
+            OpenCapture(path, delegate { LoadFile(path); });
         }
 
         bool refreshingComparer;
@@ -623,7 +723,7 @@ namespace TuyaMCUAnalyzer
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 string fileName = openFileDialog.FileName;
-                LoadFileBinary(fileName);
+                OpenCapture(fileName, delegate { LoadFileBinary(fileName); });
             }
         }
 
@@ -634,7 +734,7 @@ namespace TuyaMCUAnalyzer
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 string fileName = openFileDialog.FileName;
-                LoadFileText(fileName);
+                OpenCapture(fileName, delegate { LoadFileText(fileName); });
             }
         }
 
@@ -652,37 +752,64 @@ namespace TuyaMCUAnalyzer
             }
             if (b && portRX == null)
             {
-                portRX = new SinglePort(buttonOpenCloseRX, comboBoxPortRX, labelRXStats, addPacketRX, comboBoxBaud);         
-                portTX = new SinglePort(buttonOpenCloseTX, comboBoxPortTX, labelTXStats, addPacketTX, comboBoxBaud);
+                portRX = new SinglePort(buttonOpenCloseRX, comboBoxPortRX, labelRXStats,
+                    delegate(byte[] data, DateTime time) { Receive(data, "IN", time); }, comboBoxBaud);
+                portTX = new SinglePort(buttonOpenCloseTX, comboBoxPortTX, labelTXStats,
+                    delegate(byte[] data, DateTime time) { Receive(data, "OUT", time); }, comboBoxBaud);
+                portRX.SessionEnded += EndSession;
+                portTX.SessionEnded += EndSession;
             }
         }
-        public void addPacket(byte [] data, string comment, string marker, Color c)
+
+        void Receive(byte[] data, string direction, DateTime received)
         {
-            if (checkBoxPauseUART.Checked)
+            if (checkBoxPauseUART.Checked) return;
+            if (live == null)
             {
-                // ignore
-                return;
+                live = NewCapture("UART " + DateTime.Now.ToString("HH:mm:ss"));
+                sources.SelectedIndex = sources.Items.Add(live);
             }
-            string s = FrameReader.Hex(data, 0, data.Length);
-            bool changed = Remember(data, marker == "R" ? "IN" : "OUT", live);
-            Render(changed && (matchProduct || profile != null) ? 0 : captures.Count - 1);
-            string final = "//"+marker+" " + DateTime.Now + " " + comment + Environment.NewLine
-                + s + Environment.NewLine;
-            RichTextBoxExtensions.AppendText(richTextBoxSrc, final, c);
-            // autoscroll to last line
-            richTextBoxSrc.SelectionStart = richTextBoxSrc.Text.Length;
-            richTextBoxSrc.ScrollToCaret();
+            string time = received.ToString("yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);
+            live.Raw.Append(direction == "IN" ? "//R " : "//S ").AppendLine(time)
+                .AppendLine(FrameReader.Hex(data, 0, data.Length));
+            if (live.Feed(data, direction, time, false) && live.Profile != null) redraw = true;
+            if (!batching) ShowLive();
         }
-        // called from SinglePort
-        public void addPacketRX(byte [] data)
+
+        void ShowLive()
         {
-            addPacket(data, "WiFi received:", "R", Color.Blue);
+            if (live == null || live != active) return;
+            if (rawLength != live.Raw.Length)
+            {
+                richTextBoxSrc.AppendText(live.Raw.ToString(rawLength, live.Raw.Length - rawLength));
+                rawLength = live.Raw.Length;
+                if (follow.Checked) richTextBoxSrc.ScrollToCaret();
+                UpdateStatus();
+            }
+            if (redraw || rendered != live.Frames.Count) Render(redraw ? 0 : rendered);
+            redraw = false;
         }
-        // called from SinglePort
-        public void addPacketTX(byte[] data)
+
+        public void addPacketRX(byte[] data) { Receive(data, "IN", DateTime.Now); }
+        public void addPacketTX(byte[] data) { Receive(data, "OUT", DateTime.Now); }
+
+        void EndSession(object sender, EventArgs e)
         {
-            addPacket(data, "WiFi sent:", "S", Color.Red);
+            if (sender is SinglePort) allPorts = null;
+            if (live == null) return;
+            live.Finish();
+            ShowLive();
+            live = null;
+            UpdateStatus();
         }
+
+        void PauseChanged(object sender, EventArgs e)
+        {
+            if (portRX == null) return;
+            portRX.Paused = portTX.Paused = checkBoxPauseUART.Checked;
+            if (checkBoxPauseUART.Checked) EndSession(sender, e);
+        }
+
         private void checkBoxRealtimeDual_CheckedChanged(object sender, EventArgs e)
         {
             setDualCaptureEnabled(checkBoxRealtimeDual.Checked);
@@ -690,7 +817,8 @@ namespace TuyaMCUAnalyzer
             {
                 portRX.closePort();
                 portTX.closePort();
-                live = new ProductReport();
+                checkBoxPauseUART.Checked = false;
+                EndSession(sender, e);
             }
         }
 
@@ -698,48 +826,23 @@ namespace TuyaMCUAnalyzer
 
         void setPorts(string[] newPorts)
         {
-            if (allPorts != null)
-            {
-                if (allPorts.Length == newPorts.Length)
-                {
-                    bool bChange = false;
-                    for (int i = 0; i < allPorts.Length; i++)
-                    {
-                        if (allPorts[i] != newPorts[i])
-                        {
-                            bChange = true;
-                            break;
-                        }
-                    }
-                    if (bChange == false)
-                    {
-                        return;
-                    }
-                }
-            }
+            if (allPorts != null && allPorts.Length == newPorts.Length &&
+                Array.TrueForAll(newPorts, delegate(string name) { return Array.IndexOf(allPorts, name) >= 0; }))
+                return;
             allPorts = newPorts;
-            updateComboBox(comboBoxPortRX);
-            updateComboBox(comboBoxPortTX);
+            if (portRX == null || !portRX.IsOpen) updateComboBox(comboBoxPortRX);
+            if (portTX == null || !portTX.IsOpen) updateComboBox(comboBoxPortTX);
         }
-        public void updateComboBox( System.Windows.Forms.ComboBox comboBoxUART) { 
-            string prevPort = "";
-            if (comboBoxUART.SelectedIndex != -1)
-            {
-                prevPort = comboBoxUART.SelectedItem.ToString();
-            }
-            comboBoxUART.Items.Clear();
-            int newIndex = allPorts.Length - 1;
-            for (int i = 0; i < allPorts.Length; i++)
-            {
-                if (prevPort == allPorts[i])
-                    newIndex = i;
-                comboBoxUART.Items.Add(allPorts[i]);
-            }
-            if (newIndex != -1)
-            {
-                comboBoxUART.SelectedIndex = newIndex;
-            }
+
+        void updateComboBox(ComboBox ports)
+        {
+            string previous = ports.SelectedItem as string;
+            ports.Items.Clear();
+            ports.Items.AddRange(allPorts);
+            int index = Array.IndexOf(allPorts, previous);
+            ports.SelectedIndex = index >= 0 ? index : allPorts.Length - 1;
         }
+
         void scanForCOMPorts()
         {
             string[] newPorts = SerialPort.GetPortNames();
@@ -753,19 +856,14 @@ namespace TuyaMCUAnalyzer
 
         private void buttonClear_Click(object sender, EventArgs e)
         {
-            captures.Clear();
-            live = new ProductReport();
-            listViewAvailableIDs.Items.Clear();
-            richTextBoxSrc.Text = "";
             if (portRX != null) { portRX.ClearPending(); portTX.ClearPending(); }
-            textBox_decode.Text = "";
-            listViewDecoded.Items.Clear();
-            if (checkBoxRealtimeDual.Checked)
-            {
-                portRX.totalBytesReceived = 0;
-                portTX.totalBytesReceived = 0;
-            }
-            vars.Clear();
+            live = active = null;
+            sources.Items.Clear();
+            rawLength = nextSource = 0;
+            redraw = false;
+            richTextBoxSrc.Clear();
+            textBox_decode.Clear();
+            refresh();
         }
 
         private void checkBoxStrTypeAsBytes_CheckedChanged(object sender, EventArgs e)
@@ -802,7 +900,8 @@ namespace TuyaMCUAnalyzer
         {
             try 
             { 
-                Clipboard.SetText(richTextBoxSrc.Text);
+                if (active == null || active.Raw.Length == 0) return;
+                Clipboard.SetText(active.Raw.ToString());
                 MessageBox.Show("Data copied to clipboard.");
             }
             catch(Exception)
@@ -823,23 +922,22 @@ namespace TuyaMCUAnalyzer
 
         private void cb_decode_Click(object sender, EventArgs e)
         {
-            string entry = textBox_decode.Text.ToUpper();
-            ImportText(entry, "Decode entry");
+            if (textBox_decode.TextLength != 0) ImportText(textBox_decode.Text, "Paste");
         }
 
         private void timer1_Tick(object sender, EventArgs e)
         {
-            scanForCOMPorts();
-           
-            if (portRX != null)
+            if (scanTicks++ % 40 == 0) scanForCOMPorts();
+            if (portRX == null || !checkBoxRealtimeDual.Checked) return;
+            batching = true;
+            try
             {
                 portRX.runFrame();
-            }
-            if (portTX != null)
-            {
                 portTX.runFrame();
             }
+            finally { batching = false; }
+            ShowLive();
+            comboBoxBaud.Enabled = !portRX.IsOpen && !portTX.IsOpen;
         }
     }
 }
-

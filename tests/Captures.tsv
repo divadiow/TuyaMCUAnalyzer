@@ -1,4 +1,4 @@
-Sample	Encoding	Manual	Automatic	ValidFrames	DP:count
+Sample	Encoding	Manual	IdentifiedLayout	ValidFrames	DP:count
 AT4PBW_1.bin	bin	AT4PBW	-	65	16:1,17:4
 AT4PBW_2.bin	bin	AT4PBW	AT4PBW	102	16:7,17:11
 Hiking DTS238-7 TOMZN 60A  timer test.bin	bin	Hiking-DTS238-7-60A	-	6	9:1

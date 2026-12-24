@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -98,11 +99,11 @@ class FormsTests
         Click(ids, 3);
         Expect(ids, "7,2,31,6", "Values descending");
         Report(40, 0, "ABCD", false);
-        Expect(ids, "40,7,2,31,6", "Values descending after RX");
+        Expect(ids, "7,40,2,31,6", "Values descending after RX");
         for (int i = 0; i < 4; i++) Report(2, 2, i.ToString("X8"), false);
-        Expect(ids, "40,7,31,2,6", "Values after transition to min/max");
+        Expect(ids, "7,40,31,2,6", "Values after transition to min/max");
         Call("refresh");
-        Expect(ids, "40,7,31,2,6", "retained after full replay");
+        Expect(ids, "7,40,31,2,6", "retained after full replay");
     }
 
     static void Menu(string text)
@@ -128,37 +129,137 @@ class FormsTests
     static void TestProfiles(ListView rows)
     {
         Call("buttonClear_Click", null, EventArgs.Empty);
-        Check(((System.Collections.ICollection)Get("discovered")).Count == 9, "eight profiles and RGB");
-        Menu("Match product and firmware");
+        ToolStripComboBox sources = (ToolStripComboBox)Get("sources");
         Call("LoadFile", "project/samples/PJ-MGW1103_clamp_bulb_20W-0.083A-240V_tx.bin");
+        Check(Labels(rows, "Current") == 0, "generic even with known product");
+        Menu("PJ-MGW1103 clamp");
+        Check(Labels(rows, "Current value=0.084 A") > 0, "manual clamp");
         Call("LoadFile", "project/samples/on_esp_rx_centerButton.txt");
-        Call("LoadFile", "project/samples/AT4PBW_1.bin");
-        int total = rows.Items.Count;
-        Check(Labels(rows, "PJ-MGW1103 clamp / ") == 18 &&
-            Labels(rows, "PJ-MGW1103 clamp / Current value=0.084 A") > 0 &&
-            Labels(rows, "Neo NAS-DM01W / ") == 50 &&
-            Labels(rows, "Neo NAS-DM01W / Brightness value=10 %") > 0 &&
-            Labels(rows, "AT4PBW") == 0, "separate product contexts");
+        Check(Labels(rows, "Brightness") == 0 && rows.Items.Count == 57, "new file starts generic");
+        Menu("Neo NAS-DM01W");
+        Check(Labels(rows, "Brightness value=10 %") > 0, "manual dimmer");
         Menu("Rescan profiles");
-        Check(Labels(rows, "Neo NAS-DM01W / ") == 50 && total == rows.Items.Count, "rescan replay");
+        Check(Labels(rows, "Brightness value=10 %") > 0, "rescan replay");
+        Call("LoadFile", "project/samples/th06_capt_on_wb3s_rxd1_powerOn_hex.txt");
+        ListView ids = (ListView)Get("listViewAvailableIDs");
+        foreach (ListViewItem item in ids.Items)
+            if (item.Text == "1") Check(item.SubItems[1].Text == "Val" &&
+                !item.SubItems[3].Text.Contains("1, 0"), "tracker belongs to TH06 only");
+        Menu("Neo NAS-DM01W");
+        Check(Labels(rows, "Brightness") == 0 && ((Label)Get("label4")).Text.Contains("blocked"),
+            "known contradiction blocks annotation");
+        Call("LoadFile", "project/samples/AT4PBW_1.bin");
         Menu("AT4PBW v1.0.5");
-        Check(Labels(rows, "DP17 records") == 4 && Labels(rows, "Product mismatch") > 0, "manual and mismatch");
+        Check(Labels(rows, "DP17 records") == 4 && rows.Items[0].SubItems[16].Text.Contains("unverified"),
+            "manual partial capture marked unverified");
+        sources.SelectedIndex = 0;
+        Check(Labels(rows, "Current value=0.084 A") > 0, "source restores only its own profile");
         Menu("Generic");
-        Check(rows.Items.Count == total, "restore generic");
         foreach (ListViewItem row in rows.Items)
             if (row.SubItems[12].Text != "") throw new Exception("Residual profile label");
-        // Captured frames from on_esp_rx_centerButton and PJ-MGW1103 bulb TX.
+
         Call("buttonClear_Click", null, EventArgs.Empty);
-        Menu("Match product and firmware");
         byte[] brightness = Hex("55aa0307000802020004000000647d");
-        byte[] identity = Hex("55aa0301002a7b2270223a22706b6636676761616f66676f7439626b222c2276223a22312e302e30222c226d223a307d1b");
         form.addPacketRX(brightness);
-        Check(rows.Items[0].SubItems[12].Text == "", "no guess before product report");
-        form.addPacketRX(identity);
-        form.addPacketRX(brightness);
-        Check(Labels(rows, "Neo NAS-DM01W / Brightness value=10 %") == 2, "late identity and next UART report");
+        Menu("Neo NAS-DM01W");
+        form.addPacketRX(Hex("55aa0301002a7b2270223a22706b6636676761616f66676f7439626b222c2276223a22312e302e30222c226d223a307d1b"));
+        Check(Labels(rows, "Brightness") == 1 && rows.Items[0].SubItems[16].Text.Contains("manual"),
+            "late product confirms manual choice");
         form.addPacketRX(Hex("55aa0301002a7b2270223a22646a66657039733673336232716b3839222c2276223a22312e302e30222c226d223a327d63"));
-        Check(Labels(rows, "Neo") == 0 && rows.Items.Count == 4, "mixed stream removes annotations");
+        Check(Labels(rows, "Brightness") == 0 && rows.Items.Count == 3, "conflicting reports retract labels");
+    }
+
+    static void TestEvidence(ListView rows, ListView ids)
+    {
+        Call("buttonClear_Click", null, EventArgs.Empty);
+        string damaged = "2255AA0000000755AA00000000FF0055AA03";
+        Call("ImportText", damaged, "nested");
+        RichTextBox raw = (RichTextBox)Get("richTextBoxSrc");
+        Check(rows.Items.Count == 2 && raw.Text == damaged, "raw includes noise and partial tail exactly once");
+        Call("ImportText", raw.Text, "reimport");
+        Check(rows.Items.Count == 2 && rows.Items[1].Text == "?", "round trip and unknown direction");
+        Call("ImportText", "55AA00000000\n12:34:56 FF", "timestamp");
+        Check(rows.Items.Count == 1 && rows.Items[0].SubItems[9].Text == "Heartbeat", "timestamp excluded");
+        Call("buttonClear_Click", null, EventArgs.Empty);
+        form.addPacketRX(Hex("55AA0007FFFF55AA00000000FF"));
+        Check(rows.Items.Count == 0, "length can still be a genuine long frame");
+        ((ToolStripMenuItem)Get("resync")).PerformClick();
+        Check(rows.Items.Count == 1, "manual recovery from false length");
+        form.addPacketRX(Hex("55AA03"));
+        form.addPacketTX(Hex("55AA00000000FF"));
+        form.addPacketRX(Hex("07000802020004000000647D"));
+        Check(rows.Items.Count == 3 && rows.Items[2].SubItems[5].Text == "02", "interleaved UART fragments");
+        Call("ImportText", raw.Text, "replay");
+        Check(rows.Items.Count == 3 && rows.Items[1].Text == "OUT", "replay preserves fragments by direction");
+        Call("buttonClear_Click", null, EventArgs.Empty);
+        Report(4, 3, "41", false);
+        Report(4, 2, "00000009", false);
+        Report(4, 1, "02", false);
+        Report(4, 2, "00000009", false);
+        Report(4, 2, "00000002", false);
+        form.addPacketTX(Hex("55AA00060008040200040000000219"));
+        Check(ids.Items.Count == 3, "types and writes separated, invalid Bool excluded");
+        foreach (ListViewItem item in ids.Items)
+            if (item.SubItems[1].Text == "Val" && item.SubItems[6].Text == "Report")
+                Check(item.SubItems[4].Text == "2" && item.SubItems[5].Text == "1" &&
+                    item.SubItems[7].Text == "3", "latest, changes and observations");
+        Check(((string)Call("EscapeCsvValue", "a\rb")) == "\"a\rb\"", "CSV carriage return");
+    }
+
+    static void TestExamples(ListView rows)
+    {
+        int files = 0, total = 0;
+        foreach (string line in File.ReadAllLines("tests/Captures.tsv"))
+        {
+            string[] cells = line.Split('\t');
+            if (cells[0] == "Sample") continue;
+            Call("buttonClear_Click", null, EventArgs.Empty);
+            Call("LoadFile", Path.Combine("project/samples", cells[0]));
+            int frames = 0;
+            foreach (ListViewItem item in rows.Items)
+            {
+                if (item.SubItems[9].Text.Contains("Bad checksum")) throw new Exception("Checksum " + cells[0]);
+                if (item.SubItems[17].Text == "" || item.SubItems[17].Text == "1") frames++;
+            }
+            if (frames != int.Parse(cells[4])) throw new Exception(cells[0] + " frames " + frames + " expected " + cells[4]);
+            total += frames;
+            files++;
+        }
+        Check(files == 63 && total == 6639, "Examples dispatch for entire corpus");
+    }
+
+    static void CheckLayout()
+    {
+        Size original = form.Size;
+        TabControl tabs = (TabControl)Get("tabControl1");
+        Control input = (Control)Get("inputRow");
+        Control workspace = (Control)Get("workspace");
+        Control sidebar = (Control)Get("groupBox1");
+        Control editor = (Control)Get("richTextBoxComparer");
+        foreach (Size size in new Size[] { form.MinimumSize, new Size(1280, 720), original })
+        {
+            form.Size = size;
+            Application.DoEvents();
+            foreach (Control a in input.Controls)
+            {
+                if (!input.ClientRectangle.Contains(a.Bounds) || a.Width < 1 || a.Height < 1)
+                    throw new Exception("Clipped control " + a.Name + " at " + size);
+                foreach (Control b in input.Controls)
+                    if (a != b && a.Bounds.IntersectsWith(b.Bounds))
+                        throw new Exception(a.Name + " overlaps " + b.Name + " at " + size);
+            }
+            Check(((Control)Get("textBox_decode")).Width >= 75 &&
+                ((Control)Get("capturePanel")).Right <= sidebar.Left &&
+                sidebar.Right <= workspace.ClientSize.Width &&
+                ((Control)Get("listViewAvailableIDs")).Height >= 50, "Decode layout at " + form.Size);
+            tabs.SelectedIndex = 1;
+            Application.DoEvents();
+            Check(editor.Top >= ((Control)Get("label5")).Bottom &&
+                editor.Bottom <= tabs.SelectedTab.ClientSize.Height && editor.Height > 100,
+                "Compare layout at " + form.Size);
+            tabs.SelectedIndex = 0;
+            Application.DoEvents();
+        }
     }
 
     [STAThread]
@@ -168,6 +269,7 @@ class FormsTests
         {
             form.Show();
             Application.DoEvents();
+            CheckLayout();
             ListView rows = (ListView)Get("listViewDecoded");
             ListView ids = (ListView)Get("listViewAvailableIDs");
             Call("ImportText", "55 aa 03 07 00 0d 140100010116020004000001f43e", "test");
@@ -176,12 +278,12 @@ class FormsTests
             Check(rows.Items.Count == 2 && rows.Items[1].SubItems[12].Text.Contains("50%"), "profile replay");
             Check(((string)Call("ExportListViewToCsv", rows)).Contains("50%"), "CSV includes final row");
             Call("ImportText", "//S test\n55AA00000000FF", "test");
-            Check(rows.Items.Count == 3 && rows.Items[2].Text == "OUT", "direction");
+            Check(rows.Items.Count == 1 && rows.Items[0].Text == "OUT", "direction");
             CheckBox hide = (CheckBox)Get("checkBoxHIdeHeartbeat");
             hide.Checked = true;
-            Check(rows.Items.Count == 2, "filter");
+            Check(rows.Items.Count == 0, "filter");
             hide.Checked = false;
-            Check(rows.Items.Count == 3, "restore without duplicates");
+            Check(rows.Items.Count == 1, "restore without duplicates");
             form.setDualCaptureEnabled(true);
             object rx = Get("portRX");
             form.setDualCaptureEnabled(false);
@@ -216,6 +318,8 @@ class FormsTests
             Check(rows.Items[5].SubItems[9].Text.Contains("Bad checksum") && ids.Items.Count == 1, "bad checksum isolation");
             TestSorting(ids);
             TestProfiles(rows);
+            TestEvidence(rows, ids);
+            TestExamples(rows);
             form.Close();
         }
     }

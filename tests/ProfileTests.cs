@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using TuyaMCUAnalyzer;
 
 class ProfileTests
@@ -11,13 +12,27 @@ class ProfileTests
         if (!ok) throw new Exception(message);
     }
 
-    // Independent expectations for every mapped observation in Captures.tsv.
+    static byte[] ProductFrame(int version, string body, bool valid)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(body);
+        byte[] frame = new byte[data.Length + 7];
+        frame[0] = 0x55; frame[1] = 0xaa; frame[2] = (byte)version; frame[3] = 1;
+        frame[4] = (byte)(data.Length >> 8); frame[5] = (byte)data.Length;
+        Buffer.BlockCopy(data, 0, frame, 6, data.Length);
+        int sum = 0;
+        for (int i = 0; i < frame.Length - 1; i++) sum += frame[i];
+        frame[frame.Length - 1] = (byte)(sum + (valid ? 0 : 1));
+        return frame;
+    }
+
+    // Expected profile rendering for each mapped observation in Captures.tsv.
     static string Expected(string key, Point p)
     {
         int n = p.Number;
         switch (key + "/" + p.Id)
         {
-            case "AT4PBW/16": case "Neo-NAS-DM01W/1": return "Power state=" + n;
+            case "AT4PBW/16": return "DP16 state=" + n;
+            case "Neo-NAS-DM01W/1": return "Power state=" + n;
             case "AT4PBW/17":
                 string s = "DP17 records";
                 byte[] b = p.Data;
@@ -28,7 +43,7 @@ class ProfileTests
             case "DS06-Contact/1": return "Contact state=" + n;
             case "DS06-Contact/3": return "Battery code=" + n;
             case "Hiking-DTS238-7-60A/1": return "Switch state=" + n;
-            case "Hiking-DTS238-7-60A/9": return "Countdown value=" + n;
+            case "Hiking-DTS238-7-60A/9": return "DP9 countdown candidate value=" + n;
             case "Neo-NAS-DM01W/2": return "Brightness value=" + (n/10m) + " %";
             case "PJ-MGW1103/18": return "Current value=" + (n/1000m) + " A";
             case "PJ-MGW1103/19": return "Active power value=" + (n/10m) + " W";
@@ -54,11 +69,10 @@ class ProfileTests
         Dictionary<string, Profile> byFile = new Dictionary<string, Profile>();
         foreach (string file in Directory.GetFiles("project/profiles", "*.xml"))
             byFile.Add(Path.GetFileNameWithoutExtension(file), new Profile(file));
-        List<Profile> profiles = new List<Profile>(byFile.Values);
         Dictionary<string, bool> covered = new Dictionary<string, bool>();
         Dictionary<string, bool> files = new Dictionary<string, bool>();
         ProductReport mixed = new ProductReport();
-        int valid = 0, annotations = 0, automatic = 0, matches = 0;
+        int valid = 0, annotations = 0;
         foreach (string line in File.ReadAllLines("tests/Captures.tsv"))
         {
             if (line.StartsWith("Sample\t")) continue;
@@ -77,15 +91,9 @@ class ProfileTests
             }
             Check(count == int.Parse(r[4]), path + " frames " + count);
             valid += count;
-            Profile match = product.Match(profiles);
-            Check(match == (r[3] == "-" ? null : byFile[r[3]]), path + " product " + product.Identity);
-            if (match != null)
-            {
-                matches++;
-                profiles.Add(match);
-                Check(product.Match(profiles) == null, "Ambiguous profile");
-                profiles.RemoveAt(profiles.Count - 1);
-            }
+            if (r[3] != "-")
+                Check(product.Identity == byFile[r[3]].Identity && !product.Conflict && !product.Unsupported,
+                    path + " observed product differs from profile");
             if (r[2] == "-") continue;
             Profile manual = byFile[r[2]];
             SortedDictionary<int, int> seen = new SortedDictionary<int, int>();
@@ -102,7 +110,6 @@ class ProfileTests
                     seen[p.Id]++;
                     covered[r[2] + "/" + p.Id] = true;
                     annotations++;
-                    if (match != null) automatic++;
                 }
             }
             List<string> totals = new List<string>();
@@ -111,10 +118,10 @@ class ProfileTests
             Check(actual == r[5], path + " counts " + actual + " expected " + r[5]);
         }
         Check(files.Count == Directory.GetFiles("project/samples").Length, "Incomplete sample manifest");
-        Check(mixed.Conflict && mixed.Match(profiles) == null, "Mixed products");
+        Check(mixed.Conflict, "Mixed products");
         Check(covered.Count == 24, "Mapping coverage");
-        Console.WriteLine("PASS {0} files, {1} valid frames, {2} mapped DPs, {3} annotations, {4} automatic in {5} files",
-            files.Count, valid, covered.Count, annotations, automatic, matches);
+        Console.WriteLine("PASS {0} files, {1} valid frames, {2} mapped DPs, {3} annotations",
+            files.Count, valid, covered.Count, annotations);
     }
 
     // Parser boundaries only. These fixtures make no claims about devices.
@@ -141,24 +148,53 @@ class ProfileTests
             Check(Decode(field, new string('F', i*2)) == "x v=-1", "sign extension");
             Check(Decode(field, "8" + new string('0', i*2-1)) == "x v=" + (-(1L << (8*i-1))), "minimum");
         }
-        string minutes = "<Field name='v' bytes='2' format='minutes'/>";
-        string clock = minutes.Replace("minutes", "hourMinute");
-        Check(Decode(minutes, "059F") == "x v=23:59" && Decode(clock, "173B") == "x v=23:59", "clock");
-        Check(Decode(minutes, "05A0").Contains("mismatch") && Decode(clock, "003C").Contains("mismatch"), "invalid time");
-        string days = "<Field name='v' bytes='1' format='weekdays' firstDay='Sun'/>";
-        Check(Decode(days, "41") == "x v=Sun|Sat" && Decode(days, "80").Contains("mismatch"), "days");
-        Check(Decode(days.Replace("weekdays","weekday"), "01") == "x v=Mon", "weekday");
-        string week = "<Repeat count='14' firstDay='Mon' slotsPerDay='2'>" + clock + "</Repeat>";
-        Check(Decode(week, new string('0',56)).EndsWith("[Sun #2 v=00:00]"), "weekly slots");
-        Check(Decode(week, new string('0',52)).Contains("mismatch"), "short week");
-        string flags = "<Field name='v' bytes='4' format='flags'><Bit index='31' name='top'/></Field>";
-        Check(Decode(flags, "80000001") == "x v=bit0|top", "unknown bits");
-        foreach (string invalid in new string[] { week.Replace("14","13"), flags.Replace("31","32"),
-            days.Replace("Sun","?"), clock.Replace("hourMinute","typo"), minutes.Replace("2","1") })
+        Check(Decode("<Field name='v' bytes='2'/>", "059F") == "x v=1439", "unsigned big endian");
+        foreach (string invalid in new string[] {
+            "<Field name='v' bytes='1' format='flags'/>",
+            "<Field name='v' bytes='1' format='weekday' firstDay='Mon'/>",
+            "<Field name='v' bytes='1' unknown='true'/>",
+            "<Field name='v' bytes='1'><Bit index='0' name='x'/></Field>" })
         {
             try { Decode(invalid, "00"); throw new Exception("Accepted " + invalid); }
             catch (FormatException) { }
         }
+        foreach (string invalid in new string[] {
+            "<Field name='v' bytes='1' scale='0'/>",
+            "<Field name='v' bytes='1' scale='-1'/>",
+            "<Field name='v' bytes='1' scale='0.000000001'/>",
+            "<Field name='v' bytes='1' scle='0.1'/>",
+            "<Field name='v' bytes='5'/>",
+            "<Field name='v' bytes='1'><Unexpected/></Field>"
+        })
+        {
+            try { Decode(invalid, "00"); throw new Exception("Accepted " + invalid); }
+            catch (FormatException) { }
+        }
+
+        ProductReport product = new ProductReport();
+        Check(product.Observe(ProductFrame(3,
+            "{\"p\":\"product_1\",\"v\":\"1.0.0\",\"m\":0,\"low\":false,\"extra\":null}", true)) &&
+            product.Identity == "3/product_1/1.0.0" && !product.Unsupported && !product.Conflict,
+            "primitive product extensions");
+        ProductReport nested = new ProductReport();
+        Check(nested.Observe(ProductFrame(3,
+            "{\"p\":\"product_1\",\"v\":\"1.0.0\",\"ma\":[{\"t\":10}]}", true)) &&
+            nested.Unsupported && nested.Identity == null, "nested product fields unsupported");
+        Check(!product.Observe(ProductFrame(3, "{\"p\":\"product_2\",\"v\":\"1.0.0\"}", false)) &&
+            !product.Conflict, "bad product checksum ignored");
+        ProductReport malformed = new ProductReport();
+        Check(malformed.Observe(ProductFrame(3, "{\"p\":\"product_1\",\"v\":\"1.0.0\",}", true)) &&
+            malformed.Unsupported && malformed.Identity == null && !malformed.Conflict,
+            "invalid product JSON is unsupported");
+        Check(malformed.Observe(ProductFrame(3, "{\"p\":\"product_1\",\"v\":\"1.0.0\"}", true)) &&
+            malformed.Unsupported && malformed.Identity == "3/product_1/1.0.0",
+            "valid identity follows unsupported report");
+        Check(malformed.Observe(ProductFrame(3, "{\"p\":\"product_2\",\"v\":\"1.0.0\"}", true)) &&
+            malformed.Conflict, "conflicting valid identity");
+        ProductReport duplicate = new ProductReport();
+        Check(duplicate.Observe(ProductFrame(3,
+            "{\"p\":\"product_1\",\"p\":\"product_2\",\"v\":\"1.0.0\"}", true)) &&
+            duplicate.Unsupported && duplicate.Identity == null, "duplicate identity key unsupported");
         Console.WriteLine("PASS parser boundaries");
     }
 }

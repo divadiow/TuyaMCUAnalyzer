@@ -45,13 +45,33 @@ class ProtocolTests
         Check(Decode(0,7,pair).Points.Count == 2, "v0 status");
         Check(Decode(0,5,pair).Points.Count == 2, "legacy report");
         Check(Decode(0,8,"01180B03103537"+pair).Points.Count == 2, "legacy timestamp");
-        Check(Decode(0,6,"01180B03103537").Info.Contains("2024-11-03"), "legacy time");
+        Check(Decode(0,6,"01180B0310353703").Info.Contains("2024-11-03") &&
+            Decode(0,6,"01180B0310353703").Info.Contains("weekday=3"), "legacy time and weekday");
         Check(Decode(0,5,"01").Points.Count == 0, "pairing");
+        Check(Decode(0,6,"").Info.Contains("Query local time"), "legacy time query");
+        Check(Decode(0,6,"0000000000000000").Points.Count == 0, "failed clock is not two raw DPs");
+        Check(Decode(0,6,"01180B0310353708").Warning.Contains("clock"), "invalid weekday");
+        Check(Decode(0,8,"").Info == "Query status", "empty standard query");
+        Check(Decode(0,7,"").Info.Contains("Wi-Fi test request") && Decode(0,7,"0101").Info.Contains("Wi-Fi test result=1"), "legacy Wi-Fi test");
+        Check(Decode(0,7,pair).Points.Count == 2, "version-zero status report");
+        Check(new Packet(Frame(0,7,""), Family.Standard).Info == "Status" &&
+            new Packet(Frame(0,7,""), Family.Standard).Warning != "", "standard override keeps command seven status");
+        Check(new Packet(Frame(0,9,"0301000101"), Family.Standard).Points.Count == 0, "standard override keeps command nine raw");
+        Check(new Packet(Frame(0,12,"01"), Family.Legacy).Info.Contains("MCU upgrade status") &&
+            new Packet(Frame(0,13,"00000001"), Family.Legacy).Info.Contains("MCU upgrade size") &&
+            new Packet(Frame(0,14,"0000000100"), Family.Legacy).Info.Contains("MCU upgrade data"), "legacy upgrade commands remain raw");
+        Check(Decode(0,9,"0301000101").Points.Count == 1 && Decode(0,9,"").Info.Contains("Control ACK"), "legacy control");
         Check(new Packet(Frame(0,5,pair),Family.Standard).Points.Count == 0, "force standard");
         Check(Decode(0,0x10,"0102"+pair).Points.Count == 2, "old cache");
+        Check(Decode(0,0x10,"0109").Info.Contains("request IDs 09") && Decode(0,0x10,"0109").Warning == "", "legacy cache request with one ID");
+        Check(Decode(0,0x10,"0100").Info.Contains("empty success"), "legacy empty cache reply");
+        Check(Decode(0,0x10,"00").Info.Contains("request all / failure"), "ambiguous single-byte legacy cache");
+        Check(Decode(0,0x10,"00010101000101").Warning != "" && Decode(0,0x10,"00010101000101").Points.Count == 0, "failed cache response has no DPs");
         Check(Decode(0,0x90,"0102"+pair).Points.Count == 2, "new cache");
         Check(Decode(3,0x90,"021416").Info.Contains("1416"), "requested IDs");
         Check(Decode(0,0x90,"0100").Points.Count == 0, "empty response");
+        Check(Decode(0,0x90,"00").Info.Contains("failure response"), "cloud cache failure response");
+        Check(Decode(3,0x90,"0200").Warning != "", "version-three cache count validation");
         Check(Decode(0,0x90,"0101"+pair).Warning.Length != 0, "cache mismatch");
         Packet record = Decode(3,0x34,"0B01011602160B162102020004000000640304000103");
         Check(record.Info.Contains("2022-02-22 11:22:33") && record.Points.Count == 2 &&
@@ -61,11 +81,20 @@ class ProtocolTests
         Check(Decode(3,0x34,"04").Points.Count == 0, "reset service");
         Check(Decode(3,7,"0101000201").Points.Count == 0, "no checksum borrowing");
         Check(Decode(3,7,"").Warning != "", "empty report");
+        Check(Decode(3,7,"0101000102").Points[0].Standard == false, "nonstandard Boolean detected");
+        Check(Decode(0,0x24,"DA").Info.Contains("-38 dB"), "signed signal strength");
+        Check(Decode(0,8,"00000000000000"+"0101000101").Points.Count == 1 &&
+            Decode(0,8,"00000000000000"+"0101000101").Info.Contains("time not synchronised"), "legacy record with unsynchronised clock");
+        Check(Decode(0,8,"00").Info.Contains("ACK result=0"), "legacy record acknowledgement");
         Check(Decode(3,7,pair+"03").Points.Count == 0, "trailing partial unit");
         Check(light.Describe(Decode(3,7,"1402000400000001").Points[0]).Contains("mismatch"), "wrong type");
         Packet wrong = Decode(3,7,"16010001011504000100");
         Check(wrong.Points.Count == 2 && light.Describe(wrong.Points[0]).Contains("mismatch"), "no cross-DP read");
         Check(light.Describe(Decode(3,7,"1803000C585858585858585858585858").Points[0]).Contains("mismatch"), "invalid HSV");
+        Point raw = Decode(3,7,"0100000400000064").Points[0];
+        Check(!raw.Numeric && raw.Value(false) == "0x00000064", "raw bytes stay hexadecimal");
+        Point bitmap = Decode(3,7,"01050004FFFFFFFF").Points[0];
+        Check(!bitmap.Numeric && bitmap.Value(false) == "0xFFFFFFFF", "bitmap stays hexadecimal");
         Point text = Decode(3,7,"01030003414243").Points[0];
         Check(text.Value(false) == "ABC" && text.Value(true) == "414243", "string options");
         Check(Decode(3,7,"01020004FFFFFFFF").Points[0].Number == -1, "negative");
@@ -118,7 +147,7 @@ class ProtocolTests
         {
             byte[] data = new byte[rng.Next(80)];
             rng.NextBytes(data);
-            Packet p = Decode(i%2 == 0 ? 0 : 3, new int[]{5,6,7,8,16,34,52,144}[i%8], BitConverter.ToString(data));
+            Packet p = Decode((i/8)%2 == 0 ? 0 : 3, new int[]{5,6,7,8,16,34,52,144}[i%8], BitConverter.ToString(data));
             foreach (Point dp in p.Points) light.Describe(dp);
         }
         Console.WriteLine("Passed {0} checks and 10000 random payloads", checks);

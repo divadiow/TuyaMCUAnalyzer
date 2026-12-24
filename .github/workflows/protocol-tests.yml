@@ -41,6 +41,10 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /target:exe /out:project\bin\Release\ProtocolTests.exe project\Protocol.cs project\Profile.cs tests\ProtocolTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./project/bin/Release/ProtocolTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler /nologo /target:exe /out:project\bin\Release\ProfileTests.exe project\Protocol.cs project\Profile.cs tests\ProfileTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./project/bin/Release/ProfileTests.exe

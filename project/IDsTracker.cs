@@ -1,99 +1,89 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text;
 using System.Windows.Forms;
 
 namespace TuyaMCUAnalyzer
 {
-    class IDTracker
+    sealed class IDTracker
     {
+        public int id, Changes, Reports, LatestFrame;
         public TuyaType type;
-        public int id;
-        public List<int> intValues = new List<int>();
-        public List<string> strValues = new List<string>();
-
-        public int Count { get { return intValues.Count > 0 ? intValues.Count : strValues.Count; } }
+        public string Role, Latest, Previous;
+        public readonly List<int> intValues = new List<int>();
+        readonly Dictionary<string, bool> seen = new Dictionary<string, bool>();
+        string lastHex;
+        int min, max;
+        public int Count { get { return seen.Count; } }
         public bool IsRange { get { return intValues.Count >= 5; } }
-        public int First { get; private set; }
-        public int Last { get; private set; }
+        public int First { get { return IsRange ? min : intValues[0]; } }
+        public int Last { get { return max; } }
         public string Values { get; private set; }
+        public int LatestNumber;
 
-        // Compute display keys once per refresh, never inside a sort comparison.
-        public void Prepare()
+        public void Observe(Point point, string value, int frame)
         {
-            if (IsRange)
+            string hex = point.Hex;
+            if (Reports++ != 0 && hex != lastHex)
             {
-                First = ArrayUtils.FindMin(intValues);
-                Last = ArrayUtils.FindMax(intValues);
-                Values = "Min=" + First + ", max=" + Last;
-                return;
+                Changes++;
+                Previous = Latest;
             }
-            bool numeric = intValues.Count > 0;
-            if (numeric) First = intValues[0];
-            StringBuilder values = new StringBuilder();
-            for (int i = 0; i < Count && (numeric || values.Length < 15); i++)
+            lastHex = hex;
+            Latest = value;
+            LatestFrame = frame;
+            if (point.Numeric) LatestNumber = point.Number;
+            if (seen.ContainsKey(hex)) return;
+            seen.Add(hex, true);
+            if (point.Numeric)
             {
-                if (i != 0) values.Append(", ");
-                values.Append(numeric ? intValues[i].ToString() : strValues[i]);
+                if (Count == 1 || LatestNumber < min) min = LatestNumber;
+                if (Count == 1 || LatestNumber > max) max = LatestNumber;
+                if (intValues.Count < 5) intValues.Add(LatestNumber);
             }
-            Values = values.ToString();
-        }
-
-        public void addValue(int i)
-        {
-            if(intValues.IndexOf(i)==-1)
-            {
-                intValues.Add(i);
-            }
-        }
-        public void addValue(string i)
-        {
-            if (strValues.IndexOf(i) == -1)
-            {
-                strValues.Add(i);
-            }
+            if (IsRange) Values = "Min=" + min + ", max=" + max;
+            else if (Count <= 4) Values = Count == 1 ? value : Values + ", " + value;
+            else if (Count == 5) Values += ", …";
         }
     }
-    class IDsTracker
+
+    sealed class IDsTracker
     {
-        public void addValueInt(int id, TuyaType type, int value, Dictionary<int, IDTracker> vars)
+        readonly Dictionary<int, IDTracker> rows = new Dictionary<int, IDTracker>();
+
+        public void Clear() { rows.Clear(); }
+
+        public void Observe(Point point, int command, string value, int frame)
         {
-            IDTracker tr;
-            vars.TryGetValue(id, out tr);
-            if(tr == null)
+            // A request, a cached command and a reported state are different evidence.
+            int role = command == 6 || command == 9 ? 1 : command == 0x10 || command == 0x90 ? 2 : 0;
+            int key = (role << 16) | (point.Type << 8) | point.Id;
+            IDTracker row;
+            if (!rows.TryGetValue(key, out row))
             {
-                tr = new IDTracker();
-                tr.id = id;
-                tr.type = type;
-                vars.Add(id, tr);
+                row = new IDTracker { id = point.Id, type = (TuyaType)point.Type,
+                    Role = role == 1 ? "Set" : role == 2 ? "Cache" : "Report" };
+                rows.Add(key, row);
             }
-            tr.addValue(value);
-        }
-        public void addValueStr(int id, TuyaType type, string value, Dictionary<int, IDTracker> vars)
-        {
-            IDTracker tr;
-            vars.TryGetValue(id, out tr);
-            if (tr == null)
-            {
-                tr = new IDTracker();
-                tr.id = id;
-                tr.type = type;
-                vars.Add(id, tr);
-            }
-            tr.addValue(value);
+            row.Observe(point, value, frame);
         }
 
-        internal void display(ListView tg, Dictionary<int, IDTracker> vars, IComparer<IDTracker> order)
+        public void Display(ListView view, IComparer<IDTracker> order)
         {
-            List<IDTracker> rows = new List<IDTracker>(vars.Values);
-            foreach (IDTracker row in rows) row.Prepare();
-            rows.Sort(order);
-            tg.Items.Clear();
-            foreach (IDTracker tr in rows)
+            IDTracker selected = view.SelectedItems.Count == 0 ? null : view.SelectedItems[0].Tag as IDTracker;
+            List<IDTracker> sorted = new List<IDTracker>(rows.Values);
+            sorted.Sort(order);
+            view.Items.Clear();
+            foreach (IDTracker tr in sorted)
             {
-                tg.Items.Add(new ListViewItem(new string[] {
-                    tr.id.ToString(), tr.type + " (" + (int)tr.type + ")", tr.Count.ToString(), tr.Values
-                }));
+                ListViewItem item = new ListViewItem(new string[] {
+                    tr.id.ToString(), tr.type.ToString(), tr.Count.ToString(), tr.Values,
+                    tr.Latest, tr.Changes.ToString(), tr.Role, tr.Reports.ToString()
+                });
+                item.Tag = tr;
+                item.ToolTipText = tr.Role + " · frame " + tr.LatestFrame + " · " +
+                    (tr.Previous == null ? "" : tr.Previous + " → ") + tr.Latest;
+                view.Items.Add(item);
+                if (tr == selected) item.Selected = true;
             }
         }
     }

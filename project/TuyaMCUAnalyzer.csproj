@@ -50,7 +50,6 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="ArrayUtils.cs" />
     <Compile Include="Protocol.cs" />
     <Compile Include="Profile.cs" />
     <Content Include="profiles\*.xml">
@@ -62,7 +61,7 @@
     <Content Include="samples\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Compile Include="ByteRingBuffer.cs" />
+    <Compile Include="Capture.cs" />
     <Compile Include="FormTuyaMCUAnalyzer.cs">
       <SubType>Form</SubType>
     </Compile>

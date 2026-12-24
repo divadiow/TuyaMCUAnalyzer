@@ -53,6 +53,7 @@ namespace TuyaMCUAnalyzer
                 frames.Add(frame);
                 pos += Valid(frame) ? size : 1;
             }
+            if (pos + 1 == pending.Count && pending[pos] != 0x55) pos++;
             pending.RemoveRange(0, pos);
             if (end) pending.Clear();
             return frames;
@@ -67,8 +68,7 @@ namespace TuyaMCUAnalyzer
         public string Text { get { return Encoding.UTF8.GetString(Data); } }
         public bool Numeric
         {
-            get { return Type != 3 && (Data.Length == 1 || Data.Length == 4 ||
-                    (Type == 5 && Data.Length == 2)); }
+            get { return ((Type == 1 || Type == 4) && Data.Length == 1) || (Type == 2 && Data.Length == 4); }
         }
         public int Number
         {
@@ -97,7 +97,7 @@ namespace TuyaMCUAnalyzer
         public string Value(bool hexStrings)
         {
             if (Type == 3 && !hexStrings) return Text.Replace("\0", "\\0");
-            if (Type == 5) return "0x" + Hex;
+            if (Type == 0 || Type == 5) return "0x" + Hex;
             return Numeric ? Number.ToString() : Hex;
         }
     }
@@ -123,7 +123,11 @@ namespace TuyaMCUAnalyzer
                     case 5: return "Real-time report";
                     case 6: return "Local time";
                     case 8: return "Stored report";
+                    case 10: return "Module upgrade";
                     case 11: return "Signal strength";
+                    case 12: return "MCU upgrade status";
+                    case 13: return "MCU upgrade size";
+                    case 14: return "MCU upgrade data";
                     case 16: return "DP cache";
                 }
             switch (cmd)
@@ -160,17 +164,51 @@ namespace TuyaMCUAnalyzer
             }
         }
 
-        static string Time(byte[] b, int i, bool record)
+        static string Time(byte[] b, int i, bool record, bool weekday)
         {
-            if (b[i] == 0) return record ? "module clock" : "invalid date";
+            if (b[i] == 0) return record ? "module clock" : "time not synchronised";
             if (b[i] != 1 && !(record && b[i] == 2)) return "unknown time source";
             try
             {
                 DateTime dt = new DateTime(2000 + b[i+1], b[i+2], b[i+3], b[i+4], b[i+5], b[i+6]);
-                return dt.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
+                string result = dt.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
                     + (record ? (b[i] == 2 ? " GMT" : " local") : "");
+                if (weekday)
+                    result += " weekday=" + b[i+7] + ((b[i+7] < 1 || b[i+7] > 7) ? " (invalid)" : "");
+                return result;
             }
             catch (ArgumentOutOfRangeException) { return "invalid date"; }
+        }
+
+        void Cache(byte[] b, int n)
+        {
+            bool old = b[3] == 0x10;
+            if (!old && b[2] != 0 && b[2] != 3) { Info += " (unknown version)"; return; }
+            // Both sides of the low-power protocol use version zero.
+            if (old && n == 1 && b[6] == 0) { Info += " request all / failure (?)"; return; }
+            if (old && n == 2 && b[6] == 1 && b[7] == 0)
+            {
+                Info += " empty success / request ID 00 (?)";
+                return;
+            }
+            if (old ? n > 0 && b[6] == n - 1 : b[2] == 3)
+            {
+                if (n == 0 || b[6] != n - 1) Warning = "Invalid cache query";
+                else Info += n == 1 ? " request all" : " request IDs " + FrameReader.Hex(b, 7, n - 1);
+                return;
+            }
+            if ((n == 1 || (n == 2 && b[7] == 0)) && b[6] == 0)
+            {
+                Info += " failure response";
+                return;
+            }
+            if (n < 2 || b[6] != 1 || (n > 2 && !Units(b, 8)) || b[7] != Points.Count)
+            {
+                Warning = "Invalid cache response";
+                Points.Clear();
+                return;
+            }
+            Info += " success count=" + b[7];
         }
 
         // Commit a sequence only after checking every boundary. Never borrow bytes
@@ -207,67 +245,86 @@ namespace TuyaMCUAnalyzer
             }
             Valid = FrameReader.Valid(b);
             int ver = b[2], cmd = b[3], n = b.Length - 7;
-            Legacy = family == Family.Legacy || (family == Family.Auto && ver == 0 &&
-                (cmd == 16 || (cmd == 5 && n >= 4) || (cmd == 8 && n >= 7) ||
-                (cmd == 11 && n <= 2)));
+            bool auto = family == Family.Auto && ver == 0;
+            // A successful clock reply has a non-zero month in the high byte
+            // of what would be a DP length. Failed replies can be all zero.
+            bool clock = cmd == 6 && (n == 0 || (n == 8 && b[6] <= 1 &&
+                (b[8] != 0 || (b[6] == 0 && BitConverter.ToInt64(b, 6) == 0))));
+            Legacy = family == Family.Legacy || (auto &&
+                (cmd == 0x10 || (cmd == 8 && n > 0) || cmd == 9 ||
+                (cmd == 11 && n <= 2) || (cmd == 5 && n >= 4) ||
+                (cmd == 7 && (n == 0 || n == 2)) ||
+                clock));
             Info = Name(cmd, Legacy);
-            if (family == Family.Auto && ver == 0 && (cmd == 2 || cmd == 3 || cmd == 4 ||
-                (cmd == 5 && n < 4) || cmd == 11))
+            if (auto && (cmd == 2 || cmd == 3 || cmd == 4 || (cmd == 5 && n < 4) || cmd == 11))
                 Info += " / " + Name(cmd, !Legacy) + " (?)";
             bool ok = true;
             switch (cmd)
             {
+                case 0:
+                    if (n == 1) Info += b[6] == 0 ? " restart" : b[6] == 1 ? " normal" : " code=" + b[6];
+                    break;
                 case 1:
                     if (n > 0) Info += " " + Encoding.UTF8.GetString(b, 6, n).Replace("\0", "\\0");
                     break;
-                case 3:
-                    if (!Legacy && n == 1) Info += " state=" + b[6];
+                case 2: case 3: case 0x2b:
+                    if (n == 1 && (cmd == 0x2b || (Legacy ? cmd == 2 : cmd == 3)))
+                        Info += " state=" + b[6];
                     break;
                 case 5:
                     if (Legacy && n >= 4) ok = Units(b, 6);
+                    else if (Legacy && n == 1) Info += " ACK result=" + b[6];
                     break;
                 case 6:
-                    if (!Legacy && Units(b, 6)) break;
-                    if (Legacy || (family == Family.Auto && ver == 0 && n >= 7))
+                    if (!Legacy) ok = Units(b, 6);
+                    else if (n == 0) Info = "Query local time";
+                    else if (n == 8)
                     {
-                        Legacy = true;
-                        Info = "Local time";
-                        if (n >= 7) Info += " " + Time(b, 6, false);
-                        if (n > 7) ok = Units(b, 13);
+                        Info += " " + Time(b, 6, false, true);
+                        if (b[6] > 1 || (b[6] == 1 && (b[13] < 1 || b[13] > 7)))
+                            Warning = "Invalid clock metadata";
                     }
-                    else ok = false;
+                    else Warning = "Unexpected clock length";
                     break;
-                case 7: case 0x22:
-                    ok = Units(b, 6);
+                case 7:
+                    if (Legacy && (n == 0 || n == 2))
+                        Info = "Wi-Fi test" + (n == 2 ? " result=" + b[6] + " detail=" + b[7] : " request");
+                    else ok = Units(b, 6);
                     break;
                 case 8:
-                    if (Legacy && n >= 7)
+                    if (!Legacy) break;
+                    if (n == 1) Info += " ACK result=" + b[6];
+                    else if (n > 7)
                     {
-                        Info += " " + Time(b, 6, false);
-                        if (n > 7) ok = Units(b, 13);
+                        Info += " " + Time(b, 6, false, false);
+                        ok = Units(b, 13);
                     }
+                    else Warning = "Unexpected stored report length";
+                    break;
+                case 9:
+                    if (!Legacy) break;
+                    Info = n == 0 ? "Control ACK" : "Control";
+                    if (n > 0) ok = Units(b, 6);
                     break;
                 case 0x10: case 0x90:
-                    if (cmd == 0x10 && !Legacy) break;
-                    if ((cmd == 0x90 && ver == 3) || (cmd == 0x10 && n == 1))
-                    {
-                        if (n < 1 || b[6] != n - 1) Warning = "Invalid cache query";
-                        else Info += n == 1 ? " request all" : " request IDs " + FrameReader.Hex(b, 7, n-1);
-                    }
-                    else if (n >= 2)
-                    {
-                        Info += " result=" + b[6] + " count=" + b[7];
-                        if (n > 2) ok = Units(b, 8);
-                        if (b[7] != Points.Count || (cmd == 0x90 && (b[6] > 1 || (b[6] == 0 && n > 2))))
-                            Warning = "Inconsistent cache response";
-                    }
-                    else Warning = "Short cache response";
+                    if (cmd == 0x90 || Legacy) Cache(b, n);
                     break;
                 case 0x0c: case 0x1c:
-                    if (n >= 7) Info += " " + Time(b, 6, false);
+                    if (cmd == 0x0c && Legacy) break;
+                    if (n == 7 || n == 8) Info += " " + Time(b, 6, false, n == 8);
+                    else if (n != 0) Warning = "Unexpected time length";
+                    break;
+                case 0x22:
+                    ok = Units(b, 6);
                     break;
                 case 0x23:
-                    if (n == 1) Info += " result=" + b[6];
+                    if (n == 1 && b[6] <= 1) Info += b[6] == 1 ? " success" : " failure";
+                    else Warning = "Unexpected status ACK";
+                    break;
+                case 0x24:
+                    if (n == 1)
+                        Info += b[6] == 0 ? " unavailable" : b[6] >= 128 ?
+                            " " + (b[6] - 256) + " dB" : " unknown code=" + b[6];
                     break;
                 case 0x34:
                     if (n == 0) { Warning = "Missing subcommand"; break; }
@@ -282,7 +339,7 @@ namespace TuyaMCUAnalyzer
                             if (ver == 0 && n == 2) Info += " record ACK result=" + b[7];
                             else if (ver == 3 && n >= 9)
                             {
-                                Info += " record " + Time(b, 8, true);
+                                Info += " record " + Time(b, 8, true, false);
                                 if (b[7] != 1 || b[8] > 2) Warning = "Unexpected record metadata";
                                 ok = Units(b, 15);
                             }

@@ -30,7 +30,6 @@
         {
             this.components = new System.ComponentModel.Container();
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(FormTuyaMCUAnalyzer));
-            this.label1 = new System.Windows.Forms.Label();
             this.menuStrip1 = new System.Windows.Forms.MenuStrip();
             this.fileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -44,6 +43,10 @@
             this.label3 = new System.Windows.Forms.Label();
             this.tabControl1 = new System.Windows.Forms.TabControl();
             this.tabPage1 = new System.Windows.Forms.TabPage();
+            this.workspace = new System.Windows.Forms.Panel();
+            this.capturePanel = new System.Windows.Forms.Panel();
+            this.filters = new System.Windows.Forms.FlowLayoutPanel();
+            this.inputRow = new System.Windows.Forms.TableLayoutPanel();
             this.textBox_decode = new System.Windows.Forms.TextBox();
             this.cb_decode = new System.Windows.Forms.Button();
             this.splitContainer1 = new System.Windows.Forms.SplitContainer();
@@ -95,6 +98,10 @@
             this.menuStrip1.SuspendLayout();
             this.tabControl1.SuspendLayout();
             this.tabPage1.SuspendLayout();
+            this.workspace.SuspendLayout();
+            this.capturePanel.SuspendLayout();
+            this.filters.SuspendLayout();
+            this.inputRow.SuspendLayout();
             this.splitContainer1.Panel1.SuspendLayout();
             this.splitContainer1.Panel2.SuspendLayout();
             this.splitContainer1.SuspendLayout();
@@ -103,17 +110,9 @@
             this.tabPage2.SuspendLayout();
             this.SuspendLayout();
             // 
-            // label1
-            // 
-            this.label1.AutoSize = true;
-            this.label1.Location = new System.Drawing.Point(820, 657);
-            this.label1.Name = "label1";
-            this.label1.Size = new System.Drawing.Size(200, 13);
-            this.label1.TabIndex = 3;
-            this.label1.Text = "VCnt is a number of unique vals received";
-            // 
             // menuStrip1
             // 
+            this.menuStrip1.CanOverflow = true;
             this.menuStrip1.ImageScalingSize = new System.Drawing.Size(24, 24);
             this.menuStrip1.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.fileToolStripMenuItem,
@@ -188,18 +187,21 @@
             // label2
             // 
             this.label2.AutoSize = true;
+            this.label2.Anchor = System.Windows.Forms.AnchorStyles.Left;
             this.label2.Location = new System.Drawing.Point(13, 36);
             this.label2.Name = "label2";
             this.label2.Size = new System.Drawing.Size(70, 13);
             this.label2.TabIndex = 5;
-            this.label2.Text = "Raw packets";
+            this.label2.Text = "Paste hex";
             // 
             // label3
             // 
-            this.label3.AutoSize = true;
+            this.label3.Dock = System.Windows.Forms.DockStyle.Bottom;
+            this.label3.AutoEllipsis = true;
+            this.label3.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             this.label3.Location = new System.Drawing.Point(13, 611);
             this.label3.Name = "label3";
-            this.label3.Size = new System.Drawing.Size(250, 13);
+            this.label3.Size = new System.Drawing.Size(250, 22);
             this.label3.TabIndex = 6;
             this.label3.Text = "Tuya packets display. Dump  / Decoded in one line";
             this.label3.Click += new System.EventHandler(this.label3_Click);
@@ -217,20 +219,42 @@
             // 
             // tabPage1
             // 
-            this.tabPage1.Controls.Add(this.textBox_decode);
-            this.tabPage1.Controls.Add(this.cb_decode);
-            this.tabPage1.Controls.Add(this.splitContainer1);
-            this.tabPage1.Controls.Add(this.label3);
-            this.tabPage1.Controls.Add(this.checkBoxHideDate);
-            this.tabPage1.Controls.Add(this.buttonCopyRawToClipboard);
-            this.tabPage1.Controls.Add(this.buttonCopyDecodedToClipboard);
-            this.tabPage1.Controls.Add(this.checkBoxHideWiFiState);
-            this.tabPage1.Controls.Add(this.checkBoxDecodeColors);
-            this.tabPage1.Controls.Add(this.checkBoxHIdeHeartbeat);
-            this.tabPage1.Controls.Add(this.checkBoxStrTypeAsBytes);
-            this.tabPage1.Controls.Add(this.buttonClear);
-            this.tabPage1.Controls.Add(this.label2);
-            this.tabPage1.Controls.Add(this.groupBox1);
+            this.capturePanel.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.capturePanel.Padding = new System.Windows.Forms.Padding(3, 0, 6, 0);
+            this.capturePanel.Controls.Add(this.splitContainer1);
+            this.capturePanel.Controls.Add(this.label3);
+            this.capturePanel.Controls.Add(this.inputRow);
+            this.capturePanel.Controls.Add(this.filters);
+            this.filters.Dock = System.Windows.Forms.DockStyle.Top;
+            this.filters.AutoSize = true;
+            this.filters.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.filters.Controls.Add(this.checkBoxStrTypeAsBytes);
+            this.filters.Controls.Add(this.checkBoxHIdeHeartbeat);
+            this.filters.Controls.Add(this.checkBoxHideWiFiState);
+            this.filters.Controls.Add(this.checkBoxHideDate);
+            this.filters.Controls.Add(this.checkBoxDecodeColors);
+            this.inputRow.Dock = System.Windows.Forms.DockStyle.Top;
+            this.inputRow.AutoSize = true;
+            this.inputRow.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.inputRow.ColumnCount = 6;
+            this.inputRow.RowCount = 1;
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.inputRow.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.AutoSize));
+            this.inputRow.Controls.Add(this.label2, 0, 0);
+            this.inputRow.Controls.Add(this.textBox_decode, 1, 0);
+            this.inputRow.Controls.Add(this.cb_decode, 2, 0);
+            this.inputRow.Controls.Add(this.buttonCopyRawToClipboard, 3, 0);
+            this.inputRow.Controls.Add(this.buttonCopyDecodedToClipboard, 4, 0);
+            this.inputRow.Controls.Add(this.buttonClear, 5, 0);
+            this.tabPage1.AutoScroll = true;
+            this.workspace.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.workspace.Controls.Add(this.capturePanel);
+            this.workspace.Controls.Add(this.groupBox1);
+            this.tabPage1.Controls.Add(this.workspace);
             this.tabPage1.Location = new System.Drawing.Point(4, 22);
             this.tabPage1.Name = "tabPage1";
             this.tabPage1.Padding = new System.Windows.Forms.Padding(3);
@@ -241,29 +265,31 @@
             // 
             // textBox_decode
             // 
+            this.textBox_decode.Dock = System.Windows.Forms.DockStyle.Fill;
             this.textBox_decode.Font = new System.Drawing.Font("Courier New", 8F);
             this.textBox_decode.Location = new System.Drawing.Point(85, 31);
             this.textBox_decode.Margin = new System.Windows.Forms.Padding(2);
             this.textBox_decode.Name = "textBox_decode";
             this.textBox_decode.Size = new System.Drawing.Size(642, 20);
-            this.textBox_decode.TabIndex = 22;
+            this.textBox_decode.TabIndex = 0;
             // 
             // cb_decode
             // 
+            this.cb_decode.AutoSize = true;
+            this.cb_decode.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.cb_decode.Anchor = System.Windows.Forms.AnchorStyles.None;
             this.cb_decode.Location = new System.Drawing.Point(731, 34);
             this.cb_decode.Margin = new System.Windows.Forms.Padding(2);
             this.cb_decode.Name = "cb_decode";
             this.cb_decode.Size = new System.Drawing.Size(75, 21);
-            this.cb_decode.TabIndex = 21;
+            this.cb_decode.TabIndex = 1;
             this.cb_decode.Text = "Decode";
             this.cb_decode.UseVisualStyleBackColor = true;
             this.cb_decode.Click += new System.EventHandler(this.cb_decode_Click);
             // 
             // splitContainer1
             // 
-            this.splitContainer1.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.splitContainer1.Dock = System.Windows.Forms.DockStyle.Fill;
             this.splitContainer1.Location = new System.Drawing.Point(2, 58);
             this.splitContainer1.Margin = new System.Windows.Forms.Padding(2);
             this.splitContainer1.Name = "splitContainer1";
@@ -283,9 +309,7 @@
             // 
             // richTextBoxSrc
             // 
-            this.richTextBoxSrc.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.richTextBoxSrc.Dock = System.Windows.Forms.DockStyle.Fill;
             this.richTextBoxSrc.Font = new System.Drawing.Font("Courier New", 8F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.richTextBoxSrc.Location = new System.Drawing.Point(0, 0);
             this.richTextBoxSrc.Name = "richTextBoxSrc";
@@ -296,9 +320,7 @@
             // 
             // listViewDecoded
             // 
-            this.listViewDecoded.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.listViewDecoded.Dock = System.Windows.Forms.DockStyle.Fill;
             this.listViewDecoded.AutoArrange = false;
             this.listViewDecoded.Columns.AddRange(new System.Windows.Forms.ColumnHeader[] {
             this.CHDirection,
@@ -390,21 +412,27 @@
             // 
             // buttonCopyRawToClipboard
             // 
+            this.buttonCopyRawToClipboard.AutoSize = true;
+            this.buttonCopyRawToClipboard.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.buttonCopyRawToClipboard.Anchor = System.Windows.Forms.AnchorStyles.None;
             this.buttonCopyRawToClipboard.Location = new System.Drawing.Point(811, 6);
             this.buttonCopyRawToClipboard.Name = "buttonCopyRawToClipboard";
             this.buttonCopyRawToClipboard.Size = new System.Drawing.Size(201, 23);
-            this.buttonCopyRawToClipboard.TabIndex = 17;
-            this.buttonCopyRawToClipboard.Text = "Copy raw to clipboard";
+            this.buttonCopyRawToClipboard.TabIndex = 2;
+            this.buttonCopyRawToClipboard.Text = "Copy raw";
             this.buttonCopyRawToClipboard.UseVisualStyleBackColor = true;
             this.buttonCopyRawToClipboard.Click += new System.EventHandler(this.buttonCopyRawToClipboard_Click);
             // 
             // buttonCopyDecodedToClipboard
             // 
+            this.buttonCopyDecodedToClipboard.AutoSize = true;
+            this.buttonCopyDecodedToClipboard.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.buttonCopyDecodedToClipboard.Anchor = System.Windows.Forms.AnchorStyles.None;
             this.buttonCopyDecodedToClipboard.Location = new System.Drawing.Point(811, 33);
             this.buttonCopyDecodedToClipboard.Name = "buttonCopyDecodedToClipboard";
             this.buttonCopyDecodedToClipboard.Size = new System.Drawing.Size(201, 23);
-            this.buttonCopyDecodedToClipboard.TabIndex = 16;
-            this.buttonCopyDecodedToClipboard.Text = "Copy decoded to clipboard CSV";
+            this.buttonCopyDecodedToClipboard.TabIndex = 3;
+            this.buttonCopyDecodedToClipboard.Text = "Copy decoded CSV";
             this.buttonCopyDecodedToClipboard.UseVisualStyleBackColor = true;
             this.buttonCopyDecodedToClipboard.Click += new System.EventHandler(this.buttonCopyDecodedToClipboard_Click);
             // 
@@ -428,7 +456,7 @@
             this.checkBoxDecodeColors.Name = "checkBoxDecodeColors";
             this.checkBoxDecodeColors.Size = new System.Drawing.Size(123, 17);
             this.checkBoxDecodeColors.TabIndex = 14;
-            this.checkBoxDecodeColors.Text = "Decode Tuya Colors";
+            this.checkBoxDecodeColors.Text = "HSV preview";
             this.checkBoxDecodeColors.UseVisualStyleBackColor = true;
             this.checkBoxDecodeColors.CheckedChanged += new System.EventHandler(this.checkBoxDecodeColors_CheckedChanged);
             // 
@@ -450,23 +478,26 @@
             this.checkBoxStrTypeAsBytes.Name = "checkBoxStrTypeAsBytes";
             this.checkBoxStrTypeAsBytes.Size = new System.Drawing.Size(145, 17);
             this.checkBoxStrTypeAsBytes.TabIndex = 12;
-            this.checkBoxStrTypeAsBytes.Text = "Display STR type as hex ";
+            this.checkBoxStrTypeAsBytes.Text = "Strings as hex";
             this.checkBoxStrTypeAsBytes.UseVisualStyleBackColor = true;
             this.checkBoxStrTypeAsBytes.CheckedChanged += new System.EventHandler(this.checkBoxStrTypeAsBytes_CheckedChanged);
             // 
             // buttonClear
             // 
+            this.buttonClear.AutoSize = true;
+            this.buttonClear.AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink;
+            this.buttonClear.Anchor = System.Windows.Forms.AnchorStyles.None;
             this.buttonClear.Location = new System.Drawing.Point(731, 6);
             this.buttonClear.Name = "buttonClear";
             this.buttonClear.Size = new System.Drawing.Size(75, 23);
-            this.buttonClear.TabIndex = 11;
-            this.buttonClear.Text = "Clear";
+            this.buttonClear.TabIndex = 4;
+            this.buttonClear.Text = "Clear all";
             this.buttonClear.UseVisualStyleBackColor = true;
             this.buttonClear.Click += new System.EventHandler(this.buttonClear_Click);
             // 
             // groupBox1
             // 
-            this.groupBox1.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.groupBox1.Dock = System.Windows.Forms.DockStyle.Right;
             this.groupBox1.Controls.Add(this.panel1);
             this.groupBox1.Controls.Add(this.checkBoxRealtimeDual);
             this.groupBox1.Controls.Add(this.label4);
@@ -660,8 +691,8 @@
             // 
             // tabPage2
             // 
-            this.tabPage2.Controls.Add(this.label5);
             this.tabPage2.Controls.Add(this.richTextBoxComparer);
+            this.tabPage2.Controls.Add(this.label5);
             this.tabPage2.Location = new System.Drawing.Point(4, 22);
             this.tabPage2.Name = "tabPage2";
             this.tabPage2.Padding = new System.Windows.Forms.Padding(3);
@@ -673,19 +704,22 @@
             // label5
             // 
             this.label5.AutoSize = true;
+            this.label5.Dock = System.Windows.Forms.DockStyle.Top;
+            this.label5.Padding = new System.Windows.Forms.Padding(4, 6, 4, 6);
             this.label5.Location = new System.Drawing.Point(6, 27);
             this.label5.Name = "label5";
             this.label5.Size = new System.Drawing.Size(452, 13);
             this.label5.TabIndex = 1;
-            this.label5.Text = "Here is a simple compare tool. Enter a hex string in each line, the differences w" +
-    "ill be hightlihtred";
+            this.label5.Text = "Enter one hex string per line. Matching bytes appear in green and differences in red.";
             // 
             // richTextBoxComparer
             // 
-            this.richTextBoxComparer.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.richTextBoxComparer.Location = new System.Drawing.Point(3, -81);
+            this.richTextBoxComparer.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.richTextBoxComparer.Font = new System.Drawing.Font("Courier New", 9F);
+            this.richTextBoxComparer.WordWrap = false;
+            this.richTextBoxComparer.Location = new System.Drawing.Point(3, 28);
             this.richTextBoxComparer.Name = "richTextBoxComparer";
-            this.richTextBoxComparer.Size = new System.Drawing.Size(1370, 709);
+            this.richTextBoxComparer.Size = new System.Drawing.Size(1370, 600);
             this.richTextBoxComparer.TabIndex = 0;
             this.richTextBoxComparer.Text = "";
             this.richTextBoxComparer.TextChanged += new System.EventHandler(this.richTextBoxComparer_TextChanged);
@@ -702,17 +736,23 @@
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(1384, 681);
             this.Controls.Add(this.tabControl1);
-            this.Controls.Add(this.label1);
             this.Controls.Add(this.menuStrip1);
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
             this.MainMenuStrip = this.menuStrip1;
-            this.MinimumSize = new System.Drawing.Size(1400, 720);
+            this.MinimumSize = new System.Drawing.Size(960, 580);
             this.Name = "FormTuyaMCUAnalyzer";
             this.Text = "TuyaMCU Explorer/Analyzer for OpenBeken - Elektroda.com ";
             this.Load += new System.EventHandler(this.Form1_Load);
             this.menuStrip1.ResumeLayout(false);
             this.menuStrip1.PerformLayout();
             this.tabControl1.ResumeLayout(false);
+            this.inputRow.ResumeLayout(false);
+            this.inputRow.PerformLayout();
+            this.filters.ResumeLayout(false);
+            this.filters.PerformLayout();
+            this.capturePanel.ResumeLayout(false);
+            this.capturePanel.PerformLayout();
+            this.workspace.ResumeLayout(false);
             this.tabPage1.ResumeLayout(false);
             this.tabPage1.PerformLayout();
             this.splitContainer1.Panel1.ResumeLayout(false);
@@ -730,7 +770,6 @@
         }
 
         #endregion
-        private System.Windows.Forms.Label label1;
         private System.Windows.Forms.MenuStrip menuStrip1;
         private System.Windows.Forms.ToolStripMenuItem fileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem examplesToolStripMenuItem;
@@ -738,6 +777,10 @@
         private System.Windows.Forms.Label label3;
         private System.Windows.Forms.TabControl tabControl1;
         private System.Windows.Forms.TabPage tabPage1;
+        private System.Windows.Forms.Panel workspace;
+        private System.Windows.Forms.Panel capturePanel;
+        private System.Windows.Forms.FlowLayoutPanel filters;
+        private System.Windows.Forms.TableLayoutPanel inputRow;
         private System.Windows.Forms.TabPage tabPage2;
         private System.Windows.Forms.Label label5;
         private System.Windows.Forms.RichTextBox richTextBoxComparer;
