@@ -53,6 +53,9 @@
     <Compile Include="ArrayUtils.cs" />
     <Compile Include="Protocol.cs" />
     <Compile Include="Profile.cs" />
+    <Content Include="profiles\*.xml">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="DP-Light.xml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

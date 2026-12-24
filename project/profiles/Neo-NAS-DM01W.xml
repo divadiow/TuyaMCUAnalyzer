@@ -1,0 +1,9 @@
+<Profile name="Neo NAS-DM01W" version="1" pid="pkf6ggaaofgot9bk" firmware="1.0.0" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="1" type="1" name="Power">
+    <Field name="state" bytes="1" />
+  </DP>
+  <DP id="2" type="2" name="Brightness">
+    <Field name="value" bytes="4" scale="0.1" unit=" %" />
+  </DP>
+</Profile>

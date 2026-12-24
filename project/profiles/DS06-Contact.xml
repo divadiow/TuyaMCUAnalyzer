@@ -1,0 +1,9 @@
+<Profile name="DS06 contact sensor" version="1" pid="e7dny8zvmiyhqerw" firmware="1.0.0" protocol="0">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="1" type="1" name="Contact">
+    <Field name="state" bytes="1" />
+  </DP>
+  <DP id="3" type="4" name="Battery">
+    <Field name="code" bytes="1" />
+  </DP>
+</Profile>

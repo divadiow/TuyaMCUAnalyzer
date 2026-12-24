@@ -105,6 +105,62 @@ class FormsTests
         Expect(ids, "40,7,31,2,6", "retained after full replay");
     }
 
+    static void Menu(string text)
+    {
+        foreach (ToolStripItem item in ((ToolStripMenuItem)Get("profiles")).DropDownItems)
+            if (item.Text == text && item.Enabled)
+            {
+                item.PerformClick();
+                Application.DoEvents();
+                return;
+            }
+        throw new Exception("Missing menu item " + text);
+    }
+
+    static int Labels(ListView rows, string prefix)
+    {
+        int count = 0;
+        foreach (ListViewItem row in rows.Items)
+            if (row.SubItems[12].Text.StartsWith(prefix)) count++;
+        return count;
+    }
+
+    static void TestProfiles(ListView rows)
+    {
+        Call("buttonClear_Click", null, EventArgs.Empty);
+        Check(((System.Collections.ICollection)Get("discovered")).Count == 9, "eight profiles and RGB");
+        Menu("Match product and firmware");
+        Call("LoadFile", "project/samples/PJ-MGW1103_clamp_bulb_20W-0.083A-240V_tx.bin");
+        Call("LoadFile", "project/samples/on_esp_rx_centerButton.txt");
+        Call("LoadFile", "project/samples/AT4PBW_1.bin");
+        int total = rows.Items.Count;
+        Check(Labels(rows, "PJ-MGW1103 clamp / ") == 18 &&
+            Labels(rows, "PJ-MGW1103 clamp / Current value=0.084 A") > 0 &&
+            Labels(rows, "Neo NAS-DM01W / ") == 50 &&
+            Labels(rows, "Neo NAS-DM01W / Brightness value=10 %") > 0 &&
+            Labels(rows, "AT4PBW") == 0, "separate product contexts");
+        Menu("Rescan profiles");
+        Check(Labels(rows, "Neo NAS-DM01W / ") == 50 && total == rows.Items.Count, "rescan replay");
+        Menu("AT4PBW v1.0.5");
+        Check(Labels(rows, "DP17 records") == 4 && Labels(rows, "Product mismatch") > 0, "manual and mismatch");
+        Menu("Generic");
+        Check(rows.Items.Count == total, "restore generic");
+        foreach (ListViewItem row in rows.Items)
+            if (row.SubItems[12].Text != "") throw new Exception("Residual profile label");
+        // Captured frames from on_esp_rx_centerButton and PJ-MGW1103 bulb TX.
+        Call("buttonClear_Click", null, EventArgs.Empty);
+        Menu("Match product and firmware");
+        byte[] brightness = Hex("55aa0307000802020004000000647d");
+        byte[] identity = Hex("55aa0301002a7b2270223a22706b6636676761616f66676f7439626b222c2276223a22312e302e30222c226d223a307d1b");
+        form.addPacketRX(brightness);
+        Check(rows.Items[0].SubItems[12].Text == "", "no guess before product report");
+        form.addPacketRX(identity);
+        form.addPacketRX(brightness);
+        Check(Labels(rows, "Neo NAS-DM01W / Brightness value=10 %") == 2, "late identity and next UART report");
+        form.addPacketRX(Hex("55aa0301002a7b2270223a22646a66657039733673336232716b3839222c2276223a22312e302e30222c226d223a327d63"));
+        Check(Labels(rows, "Neo") == 0 && rows.Items.Count == 4, "mixed stream removes annotations");
+    }
+
     [STAThread]
     static void Main()
     {
@@ -159,6 +215,7 @@ class FormsTests
             form.addPacketRX(Hex("55AA03070005010100010100"));
             Check(rows.Items[5].SubItems[9].Text.Contains("Bad checksum") && ids.Items.Count == 1, "bad checksum isolation");
             TestSorting(ids);
+            TestProfiles(rows);
             form.Close();
         }
     }

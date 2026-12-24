@@ -1,0 +1,12 @@
+<Profile name="PJ-MGW1103 clamp" version="1" pid="djfep9s6s3b2qk89" firmware="1.0.0" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="18" type="2" name="Current">
+    <Field name="value" bytes="4" scale="0.001" unit=" A" />
+  </DP>
+  <DP id="19" type="2" name="Active power">
+    <Field name="value" bytes="4" scale="0.1" unit=" W" />
+  </DP>
+  <DP id="20" type="2" name="Voltage">
+    <Field name="value" bytes="4" scale="0.1" unit=" V" />
+  </DP>
+</Profile>

@@ -1,0 +1,9 @@
+<Profile name="TH06 WB3S" version="1" pid="7akwzwfwhukkdsib" firmware="1.0.0" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="1" type="2" name="Temperature">
+    <Field name="value" bytes="4" scale="0.1" unit=" °C" signed="true" />
+  </DP>
+  <DP id="2" type="2" name="Humidity">
+    <Field name="value" bytes="4" unit=" %" />
+  </DP>
+</Profile>

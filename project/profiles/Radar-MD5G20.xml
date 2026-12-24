@@ -1,0 +1,27 @@
+<Profile name="JYSJ MD5G20 radar" version="1" pid="k2h8vkj98fhvnpiv" firmware="1.0.1" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="1" type="4" name="Presence">
+    <Field name="code" bytes="1" />
+  </DP>
+  <DP id="2" type="2" name="Sensitivity">
+    <Field name="value" bytes="4" />
+  </DP>
+  <DP id="3" type="2" name="Near threshold">
+    <Field name="value" bytes="4" />
+  </DP>
+  <DP id="4" type="2" name="Far threshold">
+    <Field name="value" bytes="4" />
+  </DP>
+  <DP id="6" type="4" name="Self test">
+    <Field name="code" bytes="1" />
+  </DP>
+  <DP id="9" type="2" name="Target distance">
+    <Field name="value" bytes="4" />
+  </DP>
+  <DP id="101" type="2" name="Detection delay">
+    <Field name="value" bytes="4" scale="0.1" unit=" s" />
+  </DP>
+  <DP id="104" type="2" name="Illuminance">
+    <Field name="value" bytes="4" unit=" lx" />
+  </DP>
+</Profile>

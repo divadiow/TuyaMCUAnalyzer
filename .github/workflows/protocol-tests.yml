@@ -41,6 +41,10 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /target:exe /out:project\bin\Release\ProfileTests.exe project\Protocol.cs project\Profile.cs tests\ProfileTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./project/bin/Release/ProfileTests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler /nologo /target:exe /out:project\bin\Release\FormsTests.exe /reference:project\bin\Release\TuyaMCUAnalyzer.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll tests\FormsTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ./project/bin/Release/FormsTests.exe
@@ -50,10 +54,13 @@ jobs:
         run: |
           $dest = New-Item -ItemType Directory -Path package
           Copy-Item project/bin/Release/TuyaMCUAnalyzer.exe, project/bin/Release/TuyaMCUAnalyzer.exe.config, Decoder.md -Destination $dest
-          $files = @(git -c core.quotepath=false ls-files -- 'project/*.xml' 'project/samples/**')
+          New-Item -ItemType Directory -Path package/tests | Out-Null
+          Copy-Item tests/Captures.tsv -Destination package/tests/
+          $files = @(git -c core.quotepath=false ls-files -- 'project/*.xml' 'project/profiles/*.xml' 'project/samples/**')
           if (!($files -contains 'project/DP-Light.xml') -or !($files -like 'project/samples/*')) {
             throw 'Missing XML profile or sample captures'
           }
+          if (@($files -like 'project/profiles/*.xml').Count -lt 8) { throw 'Missing device profiles' }
           foreach ($file in $files) {
             $target = Join-Path $dest $file.Substring('project/'.Length)
             New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null

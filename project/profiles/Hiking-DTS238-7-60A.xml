@@ -1,0 +1,9 @@
+<Profile name="Hiking TOMZN 60A timer layout" version="1" pid="sw9asyjj8j44frjl" firmware="1.0.0" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="1" type="1" name="Switch">
+    <Field name="state" bytes="1" />
+  </DP>
+  <DP id="9" type="2" name="Countdown">
+    <Field name="value" bytes="4" />
+  </DP>
+</Profile>

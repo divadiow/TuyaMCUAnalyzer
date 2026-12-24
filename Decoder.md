@@ -10,32 +10,45 @@ The parser handles standard DP commands 06, 07 and 22, record reports 34/0B (nin
 
 References include [Tuya Wi-Fi Basic Features](https://developer.tuya.com/en/docs/mcu-standard-protocol/MCUSDK-wifi-base?id=Kd2bxu84567gk), the [OpenBeken tuyamcu2 driver](https://github.com/divadiow/OpenBK7231T_App/blob/tuyamcu2/src/driver/drv_tuyaMCU.c) and the upstream battery cache sample.
 
-## Optional annotations
+## Device profiles
 
-The RGB controller example and capture are adapted from [theosoft / cam100in1 PR 5](https://github.com/openshwprojects/TuyaMCUAnalyzer/pull/5). Use this profile only for devices sharing that mapping. The profile is an interpretation, not evidence of the PID. Confirm meanings against actual device behaviour. DP29's ambiguous half-byte layout was omitted. Timing and vendor-specific fields are examples, not universal Tuya assignments.
+The Profile menu discovers XML files in the profiles folder beside the executable, plus the original DP-Light.xml. Use **Rescan profiles** after adding files. Invalid entries are disabled with an error tooltip. **Open XML profile** also accepts a file elsewhere.
 
-Choose **Profile → Open XML profile** to load a version 1 profile. This format uses byte widths and checks the wire type. Convert earlier PR definitions before loading. Command fields begin at the first payload byte. DP fields begin at the first value byte. Numbers in the XML are decimal.
+**Match product and firmware** is opt-in. A checksum-valid command 01 report must give one exact match for protocol byte, product ID (p) and MCU version (v). Only simple flat product objects are recognised. A missing, unsupported, conflicting or ambiguous identity leaves generic decoding in place. Each file or paste is independent. A late report also updates earlier rows in that input. Clear before switching devices on live UART. Keep files from different devices separate.
+
+Manually choose a known profile for a capture without identification. A conflicting identity suppresses a device-specific profile. Manual selection cannot establish that an unidentified file belongs to a particular product. The original [RGB controller example from PR 5](https://github.com/openshwprojects/TuyaMCUAnalyzer/pull/5) has no product restriction and remains manual only.
+
+### Recorded layouts
+
+The table lists the supported subset of each device. The XML files contain the exact observed identities. Links provide device context. See [the sample manifest](tests/Captures.tsv) for file names, expected matches and DP counts in the repository.
+
+| Profile | Decimal datapoints and limits |
+| --- | --- |
+| [TH06 WB3S](https://www.elektroda.com/rtvforum/topic3880546.html) | 1 temperature in tenths of °C, 2 whole % humidity. [OpenBeken scales](https://github.com/openshwprojects/OpenBK7231T_App/blob/f1ad8fb84cb40d34bcf7d6dbd58668a925314789/docs/autoexecExamples.md). Negative temperatures are unverified on this device. |
+| [Neo NAS-DM01W](https://www.elektroda.com/rtvforum/topic3938163.html) | 1 power, 2 brightness in tenths of a percent. |
+| [PJ-MGW1103](https://www.elektroda.com/rtvforum/topic4053493.html) | 18 current in mA, 19 active power in tenths of W, 20 voltage in tenths of V. Single clamp. |
+| [USB light sensor](https://www.elektroda.com/rtvforum/topic3984681.html) | 6 light band code, 7 lux, 101 find me. |
+| [MD5G20](https://www.elektroda.com/rtvforum/topic3987582.html) | 1 presence enum, 2 sensitivity, 3 and 4 thresholds, 6 self-test code, 9 distance, 101 detection delay in tenths of s, 104 lux. Distance units and polarity omitted. |
+| [DS06](https://www.elektroda.com/rtvforum/topic3914412.html) | 1 contact, 3 battery code. Only the e7dny8zvmiyhqerw variant. No polarity or percentage assumed. |
+| Hiking DTS238-7 TOMZN 60A | 1 switch, 9 countdown. The timer test shows a countdown from 60. Unit unspecified. |
+| [AT4PBW 1.0.5](https://www.elektroda.com/rtvforum/topic3941692.html) | 16 switch, 17 four records displayed as two bytes and a raw 16-bit number each. No trip interpretation. |
+
+For a reproducible example open **on_esp_rx_centerButton.txt** with matching enabled. DP2 contains 00000064 (100 decimal) and displays 10 %. The profile uses this definition.
 
 ```xml
-<Profile name="Example" version="1">
-  <Enum name="Power">
-    <Value value="0" name="off"/>
-    <Value value="1" name="on"/>
-  </Enum>
-  <DP id="1" type="1" name="Relay">
-    <Field name="state" bytes="1" enum="Power"/>
-  </DP>
-  <DP id="2" type="2" name="Humidity">
-    <Field name="reading" bytes="4" scale="0.1" unit="%"/>
-  </DP>
-  <Command version="0" id="3" name="Network">
-    <Field name="state" bytes="1"/>
-  </Command>
-</Profile>
+<DP id="2" type="2" name="Brightness">
+  <Field name="value" bytes="4" scale="0.1" unit=" %" />
+</DP>
 ```
 
-Fields consume 1–4 unsigned big-endian bytes or 1–8 ASCII hex digits with asciiHex="true". A final Repeat element can contain fields repeated to the end of the value. The entire layout must fit exactly. A mismatch leaves the original generic value intact. The generic numeric tracker keeps signed 32-bit values.
+### XML version 1
+
+The root Profile takes name and version="1". For automatic matching supply all three attributes pid, firmware and protocol. Command layouts use decimal version and id. DP layouts use decimal id and type. Fields start at the payload or DP value respectively. The original bytes and generic tracker stay available on a mismatch.
+
+Fields consume 1–4 big-endian bytes or 1–8 ASCII hexadecimal digits with asciiHex="true". Use signed="true" for binary two's complement before scaling. Named Enum tables still work for unsigned values. A final Repeat consumes complete blocks to the end or enforces an explicit count. Use slotsPerDay and firstDay with count equal to seven times the number of slots per day for a known weekly layout.
+
+Optional format values apply to unscaled unsigned binary fields. minutes is a two-byte minute of day. hourMinute is two binary bytes. weekday is a zero-based day and weekdays a low-seven-bit mask, both one byte with firstDay chosen from Mon through Sun. flags accepts Bit children with a zero-based index from the least significant bit and a name. Unnamed set bits remain visible. These formats do not establish a schedule for any particular thermostat.
 
 ## Testing
 
-Run `sh tests/mono.sh` from the repository root with Mono development tools, Xvfb and xauth. The test suite builds against the 2.0 API, replays captures, checks malformed inputs and exercises the form. It requires no physical serial port. For hardware testing, check both UARTs, pause and resume, disconnect and reopen, and compare frame counts with an independent capture.
+Run `sh tests/mono.sh` from the repository root with Mono development tools, Xvfb and xauth. The replay checks checksum-valid frames, automatic selection, mapped counts and rendered values. Backups and duplicate exports count as observations. Some .txt files contain binary data. Open those marked bin via the binary dialog. Parser boundary fixtures are separate from device evidence. UI tests feed recorded frames through UART callbacks without physical serial hardware.

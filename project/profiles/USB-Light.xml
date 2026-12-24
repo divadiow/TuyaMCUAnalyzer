@@ -1,0 +1,12 @@
+<Profile name="USB illuminance sensor" version="1" pid="tgkr1bwom0jcn3cx" firmware="1.0.0" protocol="3">
+  <!-- Evidence and limitations in Decoder.md. -->
+  <DP id="6" type="4" name="Light band">
+    <Field name="code" bytes="1" />
+  </DP>
+  <DP id="7" type="2" name="Illuminance">
+    <Field name="value" bytes="4" unit=" lx" />
+  </DP>
+  <DP id="101" type="1" name="Find me">
+    <Field name="state" bytes="1" />
+  </DP>
+</Profile>

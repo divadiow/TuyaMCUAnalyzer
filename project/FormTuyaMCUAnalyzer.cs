@@ -29,6 +29,7 @@ namespace TuyaMCUAnalyzer
         {
             public byte[] Frame;
             public string Direction;
+            public ProductReport Product;
         }
 
         readonly List<CapturedFrame> captures = new List<CapturedFrame>();
@@ -135,9 +136,64 @@ namespace TuyaMCUAnalyzer
                 });
             }
             menuStrip1.Items.Add(profiles);
+            DiscoverProfiles();
+            FormClosed += delegate {
+                if (portRX != null) portRX.closePort();
+                if (portTX != null) portTX.closePort();
+            };
+        }
+
+        readonly List<Profile> discovered = new List<Profile>();
+        bool matchProduct;
+        ProductReport live = new ProductReport();
+
+        void DiscoverProfiles()
+        {
+            profiles.DropDownItems.Clear();
+            discovered.Clear();
             profiles.DropDownItems.Add("Generic", null, delegate { SelectProfile(null); });
-            profiles.DropDownItems.Add("RGB controller", null, delegate {
-                SelectProfile(Path.Combine(Application.StartupPath, "DP-Light.xml"));
+            profiles.DropDownItems.Add("Match product and firmware", null, delegate {
+                profile = null;
+                matchProduct = true;
+                profiles.Text = "Profile: match PID";
+                refresh();
+            });
+            profiles.DropDownItems.Add(new ToolStripSeparator());
+            string folder = Path.Combine(Application.StartupPath, "profiles");
+            List<string> files = new List<string>();
+            string rgb = Path.Combine(Application.StartupPath, "DP-Light.xml");
+            if (File.Exists(rgb)) files.Add(rgb);
+            try
+            {
+                if (Directory.Exists(folder))
+                    foreach (string file in Directory.GetFiles(folder))
+                        if (String.Equals(Path.GetExtension(file), ".xml", StringComparison.OrdinalIgnoreCase))
+                            files.Add(file);
+            }
+            catch (IOException) { profiles.DropDownItems.Add("Could not read profiles folder").Enabled = false; }
+            catch (UnauthorizedAccessException) { profiles.DropDownItems.Add("Profiles folder inaccessible").Enabled = false; }
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in files)
+            {
+                string path = file;
+                try
+                {
+                    Profile candidate = new Profile(path);
+                    discovered.Add(candidate);
+                    ToolStripItem item = profiles.DropDownItems.Add(candidate.Name.Replace("&", "&&"), null,
+                        delegate { SelectProfile(path); });
+                    item.ToolTipText = Path.GetFileName(path) + " " + candidate.Identity;
+                }
+                catch (Exception ex)
+                {
+                    ToolStripItem invalid = profiles.DropDownItems.Add("Skipped " + Path.GetFileName(path));
+                    invalid.ToolTipText = ex.Message;
+                    invalid.Enabled = false;
+                }
+            }
+            profiles.DropDownItems.Add(new ToolStripSeparator());
+            profiles.DropDownItems.Add("Rescan profiles", null, delegate {
+                BeginInvoke((MethodInvoker)delegate { DiscoverProfiles(); refresh(); });
             });
             profiles.DropDownItems.Add("Open XML profile...", null, delegate {
                 using (OpenFileDialog dialog = new OpenFileDialog())
@@ -146,10 +202,6 @@ namespace TuyaMCUAnalyzer
                     if (dialog.ShowDialog(this) == DialogResult.OK) SelectProfile(dialog.FileName);
                 }
             });
-            FormClosed += delegate {
-                if (portRX != null) portRX.closePort();
-                if (portTX != null) portTX.closePort();
-            };
         }
 
         void SelectProfile(string path)
@@ -160,6 +212,7 @@ namespace TuyaMCUAnalyzer
                 MessageBox.Show(this, ex.Message, "Could not load profile");
                 return;
             }
+            matchProduct = false;
             profiles.Text = "Profile: " + (profile == null ? "generic" : profile.Name);
             refresh();
         }
@@ -173,8 +226,13 @@ namespace TuyaMCUAnalyzer
                 (checkBoxHideWiFiState.Checked && (packet.Legacy ? cmd == 2 : cmd == 3)) ||
                 (checkBoxHideDate.Checked && (cmd == 0x1c || (packet.Legacy && cmd == 6)))) return;
 
+            Profile selected = matchProduct ? capture.Product.Match(discovered) : profile;
+            bool mismatch = selected != null && selected.Identity != null &&
+                (capture.Product.Conflict || (capture.Product.Identity != null &&
+                 capture.Product.Identity != selected.Identity));
+            if (mismatch) selected = null;
             string command = packet.Info;
-            if (profile != null && packet.Valid) command += " " + profile.Command(b);
+            if (selected != null && packet.Valid) command += " " + selected.Command(b);
             string raw = FrameReader.Hex(b, 0, b.Length);
             for (int i = 0; i < Math.Max(1, packet.Points.Count); i++)
             {
@@ -204,7 +262,9 @@ namespace TuyaMCUAnalyzer
                     {
                         if (p.Numeric) tracker.addValueInt(p.Id, type, p.Number, vars);
                         else tracker.addValueStr(p.Id, type, value, vars);
-                        if (profile != null) fields[12] = profile.Describe(p);
+                        if (selected != null) fields[12] = selected.Describe(p);
+                        if (matchProduct && fields[12].Length != 0)
+                            fields[12] = selected.Name + " / " + fields[12];
                         Color preview;
                         if (checkBoxDecodeColors.Checked && p.Data.Length == 12 && parseTuyaColor(p.Text, out preview))
                         {
@@ -214,6 +274,9 @@ namespace TuyaMCUAnalyzer
                     }
                 }
                 if (packet.Warning.Length != 0) fields[9] = packet.Warning + " " + fields[9];
+                if (mismatch) fields[12] = "Product mismatch";
+                if (matchProduct && cmd == 1 && packet.Valid && b.Length > 7)
+                    fields[12] = selected == null ? "No unique match" : selected.Name;
                 ListViewItem row = new ListViewItem(fields);
                 row.Tag = raw;
                 row.UseItemStyleForSubItems = false;
@@ -251,17 +314,18 @@ namespace TuyaMCUAnalyzer
 
         void refresh() { Render(0); }
 
-        void Remember(byte[] frame, string direction)
+        bool Remember(byte[] frame, string direction, ProductReport product)
         {
-            captures.Add(new CapturedFrame { Frame = frame, Direction = direction });
+            captures.Add(new CapturedFrame { Frame = frame, Direction = direction, Product = product });
+            return product.Observe(frame);
         }
 
-        void Import(byte[] bytes, string direction, string origin)
+        void Import(byte[] bytes, string direction, string origin, ProductReport product)
         {
             FrameReader reader = new FrameReader();
             foreach (byte[] b in reader.Feed(bytes, bytes.Length, true))
             {
-                Remember(b, direction);
+                Remember(b, direction, product);
                 richTextBoxSrc.AppendText("//" + (direction == "OUT" ? "S" : "R") + " by " + origin +
                     Environment.NewLine + FrameReader.Hex(b, 0, b.Length) + Environment.NewLine);
             }
@@ -270,13 +334,14 @@ namespace TuyaMCUAnalyzer
         public void LoadFileBinary(string fname)
         {
             int start = captures.Count;
-            Import(File.ReadAllBytes(fname), "IN", "File");
+            Import(File.ReadAllBytes(fname), "IN", "File", new ProductReport());
             Render(start);
         }
 
         void ImportText(string text, string origin)
         {
             int start = captures.Count;
+            ProductReport product = new ProductReport();
             string direction = "IN";
             StringBuilder hex = new StringBuilder();
             using (StringReader lines = new StringReader(text))
@@ -287,7 +352,7 @@ namespace TuyaMCUAnalyzer
                     line = line.Trim();
                     if (line.StartsWith("//R") || line.StartsWith("//S"))
                     {
-                        Import(FrameReader.ParseHex(hex.ToString()), direction, origin);
+                        Import(FrameReader.ParseHex(hex.ToString()), direction, origin, product);
                         hex.Length = 0;
                         direction = line[2] == 'S' ? "OUT" : "IN";
                     }
@@ -296,7 +361,7 @@ namespace TuyaMCUAnalyzer
                     hex.AppendLine(line);
                 }
             }
-            Import(FrameReader.ParseHex(hex.ToString()), direction, origin);
+            Import(FrameReader.ParseHex(hex.ToString()), direction, origin, product);
             Render(start);
         }
 
@@ -599,8 +664,8 @@ namespace TuyaMCUAnalyzer
                 return;
             }
             string s = FrameReader.Hex(data, 0, data.Length);
-            Remember(data, marker == "R" ? "IN" : "OUT");
-            Render(captures.Count - 1);
+            bool changed = Remember(data, marker == "R" ? "IN" : "OUT", live);
+            Render(changed && (matchProduct || profile != null) ? 0 : captures.Count - 1);
             string final = "//"+marker+" " + DateTime.Now + " " + comment + Environment.NewLine
                 + s + Environment.NewLine;
             RichTextBoxExtensions.AppendText(richTextBoxSrc, final, c);
@@ -625,6 +690,7 @@ namespace TuyaMCUAnalyzer
             {
                 portRX.closePort();
                 portTX.closePort();
+                live = new ProductReport();
             }
         }
 
@@ -688,6 +754,7 @@ namespace TuyaMCUAnalyzer
         private void buttonClear_Click(object sender, EventArgs e)
         {
             captures.Clear();
+            live = new ProductReport();
             listViewAvailableIDs.Items.Clear();
             richTextBoxSrc.Text = "";
             if (portRX != null) { portRX.ClearPending(); portTX.ClearPending(); }
